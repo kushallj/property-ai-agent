@@ -5,8 +5,7 @@ services:
   - type: web
     name: property-ai-agent
     runtime: docker
-    rootDir: backend
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: ./Dockerfile   # builds the Python server and the Rust services into one image
     dockerContext: .
     region: singapore          # closest Render region to India
     plan: starter              # persistent disks need a paid instance; free instances sleep and lose data
@@ -45,5 +44,21 @@ services:
         value: "9-21"
       - key: ROUTINES_ENABLED
         value: "1"
+      # Garments and fabric services. They stay off until SVC_LLM_URL and SVC_LLM_MODEL are filled in.
+      # Any OpenAI-compatible server for an open model works. Only the first two are needed to switch them on.
+      - key: SVC_LLM_URL
+        sync: false              # ends in /v1
+      - key: SVC_LLM_MODEL
+        sync: false
+      - key: SVC_LLM_KEY
+        sync: false
+      - key: SVC_STT_URL
+        sync: false              # voice notes (Whisper)
+      - key: SVC_STT_MODEL
+        sync: false
+      - key: SVC_STT_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
       - key: CORS_ORIGINS
         value: https://property-demo-rho.vercel.app   # sites whose pages may call this API (comma-separated)

@@ -1,0 +1,33 @@
+# Builds the deployment image on Linux and starts it, so a broken image is found here and not on the live server.
+name: image
+on:
+  push:
+    branches: [garments-deploy]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t app .
+      - name: Start it with Render Starter's memory and check it
+        run: |
+          docker run -d --name app --memory 512m -p 10000:10000 -e PORT=10000 -e ADMIN_API_KEY=ci \
+            -e SVC_LLM_URL=http://127.0.0.1:9/v1 -e SVC_LLM_MODEL=none -e ROUTINES_ENABLED=0 -e CAMPAIGNS_ENABLED=0 app
+          get() { curl -sf -H "X-API-Key: ci" "localhost:10000$1"; }
+          up() { for i in $(seq 60); do get /platform/services | grep -q '"knowledge":"up","work":"up","assistant":"up"' && return 0; sleep 1; done; docker logs app; return 1; }
+          up
+          curl -sf -H "X-API-Key: ci" -H "Content-Type: application/json" localhost:10000/platform/tenants -d '{"name":"CI Shop","id":"ci-shop","business_type":"garments"}' > /dev/null
+          post() { curl -sf -H "X-API-Key: ci" -H "X-Tenant: ci-shop" -H "Content-Type: application/json" "localhost:10000$1" -d "$2"; }
+          post /knowledge '{"id":"cat","title":"Price list","csv":"item,price,cost price\nCotton kurti,450,310\n"}' | grep 'cost price'
+          post /chat '{"thread_id":"a","message":"cotton kurti price?","phone":"+910000000000"}' | grep 'Thanks for your message'
+          docker stats --no-stream app
+          docker restart -t 20 app
+          up
+          get /platform/services
+          curl -sf -H "X-API-Key: ci" -H "X-Tenant: ci-shop" localhost:10000/tasks | grep -q 'cotton kurti' && echo "data survived"
+          docker stop -t 20 app
+          test "$(docker inspect -f '{{.State.ExitCode}}' app)" = 0

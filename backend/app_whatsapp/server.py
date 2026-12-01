@@ -169,7 +169,7 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
         r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8))
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
-                   "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000))
+                   "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
         if reply_to:
             send_whatsapp(reply_to, r["text"], t)
         if r["needs_human"]:
@@ -646,6 +646,12 @@ class TenantUpdate(BaseModel):
     status: Optional[str] = None
     notes: Optional[str] = None
     business_type: Optional[str] = None
+
+
+@platform.get("/services")
+def platform_services():
+    """Are the garments services switched on and answering?"""
+    return services.health()
 
 
 @platform.get("/tenants")

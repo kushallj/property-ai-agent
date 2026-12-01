@@ -14,10 +14,12 @@ pub struct Endpoint {
     base: String,
     key: Option<String>,
     model: String,
+    reasoning: Option<String>,
 }
 
 impl Endpoint {
     /// Reads `{prefix}_URL`, `{prefix}_MODEL`, optional `{prefix}_KEY` and `{prefix}_TIMEOUT` (seconds).
+    /// `{prefix}_REASONING` is sent as `reasoning_effort` (default "none"); "omit" leaves it out for servers that reject it.
     pub fn from_env(prefix: &str) -> Option<Self> {
         let var = |s: &str| {
             std::env::var(format!("{prefix}_{s}"))
@@ -25,7 +27,13 @@ impl Endpoint {
                 .filter(|v| !v.is_empty())
         };
         let seconds = var("TIMEOUT").and_then(|s| s.parse().ok()).unwrap_or(45);
-        Some(Self::new(&var("URL")?, &var("MODEL")?, var("KEY"), seconds))
+        let mut e = Self::new(&var("URL")?, &var("MODEL")?, var("KEY"), seconds);
+        match var("REASONING").as_deref() {
+            Some("omit") => e.reasoning = None,
+            Some(x) => e.reasoning = Some(x.into()),
+            None => {}
+        }
+        Some(e)
     }
     pub fn new(base: &str, model: &str, key: Option<String>, seconds: u64) -> Self {
         let http = reqwest::Client::builder()
@@ -37,6 +45,7 @@ impl Endpoint {
             base: base.trim_end_matches('/').into(),
             key,
             model: model.into(),
+            reasoning: Some("none".into()),
         }
     }
     async fn send(&self, what: &str, r: reqwest::RequestBuilder) -> Result<Value> {
@@ -79,8 +88,11 @@ impl Endpoint {
 #[async_trait]
 impl Llm for Endpoint {
     async fn complete(&self, system: &str, user: &str) -> Result<String> {
-        let body = json!({"model": self.model, "temperature": 0, "max_tokens": 400, "reasoning_effort": "none",
+        let mut body = json!({"model": self.model, "temperature": 0, "max_tokens": 400,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]});
+        if let Some(r) = &self.reasoning {
+            body["reasoning_effort"] = json!(r);
+        }
         let v = self
             .send(
                 "the AI model",

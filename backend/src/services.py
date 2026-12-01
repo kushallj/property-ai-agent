@@ -41,6 +41,19 @@ def call(service: str, method: str, path: str, body: Any = None, timeout: float 
     return r.json()
 
 
+def health() -> dict:
+    if not enabled():
+        return {"enabled": False, "services": {}}
+    out = {}
+    for name, url in URLS.items():
+        try:
+            ok = httpx.get(os.getenv(f"{name.upper()}_URL", url).rstrip("/") + "/health", timeout=3).status_code == 200
+        except httpx.HTTPError:
+            ok = False
+        out[name] = "up" if ok else "down"
+    return {"enabled": True, "services": out}
+
+
 def turn(kind: str, tenant: str, sender: str, text: str, message_id: str) -> dict:
     return call("assistant", "POST", f"/v1/{quote(tenant)}/{kind}", {"from": sender, "text": text, "message_id": message_id}, timeout=90)
 

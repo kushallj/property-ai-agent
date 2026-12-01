@@ -641,3 +641,27 @@ fn the_contract_version_follows_the_rules_and_the_pack() {
     assert_eq!(version(PACK), version(&PACK.replace('\n', "\r\n")));
     assert_ne!(version(PACK), version(&PACK.replace("discount", "x")));
 }
+#[tokio::test]
+async fn reasoning_can_be_left_out_for_servers_that_reject_it() {
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let s = seen.clone();
+    let url = up(Router::new().route(
+        "/chat/completions",
+        post(move |Json(b): Json<Value>| async move {
+            s.lock().unwrap().push(b);
+            Json(json!({"choices": [{"message": {"content": "x"}}]}))
+        }),
+    ))
+    .await;
+    for (prefix, reasoning) in [("RA", ""), ("RB", "omit"), ("RC", "low")] {
+        // SAFETY: these names are used by no other test.
+        unsafe {
+            std::env::set_var(format!("{prefix}_URL"), &url);
+            std::env::set_var(format!("{prefix}_MODEL"), "m");
+            std::env::set_var(format!("{prefix}_REASONING"), reasoning);
+        }
+        Endpoint::from_env(prefix).unwrap().complete("s", "u").await.unwrap();
+    }
+    let got: Vec<Value> = seen.lock().unwrap().iter().map(|b| b["reasoning_effort"].clone()).collect();
+    assert_eq!(got, [json!("none"), Value::Null, json!("low")]);
+}

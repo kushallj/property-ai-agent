@@ -17,16 +17,20 @@ Telegram ───────────────────────�
 
 ## Rules the code enforces (a model can't override them)
 
-- A number in a customer answer must appear in that client's own documents, or the answer is replaced by a hand-off.
+- Every number must belong to the product it is said about, and claims such as "discount" or "in stock" must be in the source.
+  Otherwise the customer gets the shop's own rows instead.
+- Price list (CSV) columns named cost, margin, supplier and similar are never indexed. Pasted text is not filtered.
 - With no matching document the model isn't called. An enquiry becomes a task instead.
 - A model can't start a campaign. The owner types or says a one-time code, from the same chat, within 5 minutes,
   and only if the campaign hasn't changed since they were asked.
 - Dates come from the owner's words, worked out in code.
 - Each client's index is separate. A Telegram chat does nothing until paired with a one-time code.
 
-Not enforced: wording without numbers. "Yes, we deliver free" could still be wrong, so review real chats in a pilot.
+Not enforced: claims outside the trade's list in `packs/`. Review real chats in a pilot.
 
 ## Run
+
+Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 
 Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:
 
