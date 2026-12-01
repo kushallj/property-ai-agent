@@ -1,0 +1,49 @@
+# Business services (Rust)
+
+Three small services behind the existing Python API. They only listen on this machine and need `SERVICE_TOKEN`.
+
+```
+WhatsApp / web ──> Python API (keys, campaigns, real estate) ──┐
+Telegram ────────────────────────────────> assistant :8103 <───┘
+                                             │  │
+                          knowledge :8101 <──┘  └──> work :8102
+```
+
+| Crate | Job | May depend on |
+|---|---|---|
+| `core` | Rules: tenants, search, tasks, chat workflow. Outside things are traits. | nothing outside |
+| `adapters` | Disk (redb), open-model API, reranker, speech, Telegram | `core` |
+| `apps` | HTTP routes and three programs | both |
+
+## Rules the code enforces (a model can't override them)
+
+- A number in a customer answer must appear in that client's own documents, or the answer is replaced by a hand-off.
+- With no matching document the model isn't called. An enquiry becomes a task instead.
+- A model can't start a campaign. The owner types or says a one-time code, from the same chat, within 5 minutes,
+  and only if the campaign hasn't changed since they were asked.
+- Dates come from the owner's words, worked out in code.
+- Each client's index is separate. A Telegram chat does nothing until paired with a one-time code.
+
+Not enforced: wording without numbers. "Yes, we deliver free" could still be wrong, so review real chats in a pilot.
+
+## Run
+
+Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:
+
+| Program | Settings |
+|---|---|
+| `knowledge` | optional `EMBED_URL/MODEL/KEY`, `RERANK_URL/MODEL/KEY` (keyword search only without them) |
+| `work` | none |
+| `assistant` | `ADMIN_API_KEY`, `LLM_URL/MODEL/KEY`; optional `STT_URL/MODEL/KEY`, `TELEGRAM_BOT_TOKEN` |
+| Python | `KNOWLEDGE_URL`, `WORK_URL`, `ASSISTANT_URL` if not the defaults. Without `SERVICE_TOKEN` it behaves as before. |
+
+Windows: `./dev.sh test`, `./dev.sh build --release`. Elsewhere: `cargo test` (Linux needs OpenSSL headers).
+Run one copy of each service. Pending confirmations are in memory and are dropped on restart, which is the safe direction.
+
+Re-upload documents after adding or changing the embedding model: old vectors of a different size are ignored.
+
+## Open source
+
+Own code GPL-3.0 (the original project's licence). Models are your choice of any OpenAI-compatible server: for example
+Qwen (Apache-2.0), bge-m3 and bge-reranker-v2-m3, Whisper. Check each model's own licence; "open weights" is not always
+open source. **WhatsApp and Telegram's servers are not open source**, and a hosted model is open but not private.

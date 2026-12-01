@@ -65,6 +65,8 @@ def seed_leads():
                    {"city": "Bengaluru", "locality": "Whitefield", "bhk": 3, "max_price": 18_000_000}, hot)
     db.upsert_lead("wa-2", {"name": "Priya Nair", "phone": "+971500000000"},
                    {"city": "Pune", "bhk": 2, "min_price": 6_000_000, "max_price": 8_000_000}, warm)
+    with db.connect() as conn:  # fixed dates, so these tests don't depend on the day they run
+        conn.execute("UPDATE leads SET created_at = '2026-11-01T09:00:00+05:30', updated_at = '2026-11-01T09:00:00+05:30'")
 
 
 def test_quiet_day_sends_nothing():

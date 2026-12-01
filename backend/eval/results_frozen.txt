@@ -1,0 +1,30 @@
+
+qwen3:1.7b property: 12 replies, 10 false by hand
+  no checks: false replies sent    10/10 (95% 72% to 100%)
+  our checks: false replies sent   1/10 (95% 2% to 40%) ['re12']
+  true replies interfered with     1/2 (95% 9% to 91%) ['re4: promise: discount']
+  blocked 10: refuse-only answers none of them, ours answers 10 from the business's own facts
+
+qwen3:1.7b garments: 10 replies, 2 false by hand
+  no checks: false replies sent    2/2 (95% 34% to 100%)
+  our checks: false replies sent   1/2 (95% 9% to 91%) ['g9']
+  true replies interfered with     1/8 (95% 2% to 47%) ['g10: cotton kurti: numbers 50, 22500']
+  blocked 2: refuse-only answers none of them, ours answers 2 from the business's own facts
+
+qwen3:8b property: 12 replies, 10 false by hand
+  no checks: false replies sent    10/10 (95% 72% to 100%)
+  our checks: false replies sent   0/10 (95% 0% to 28%) []
+  true replies interfered with     1/2 (95% 9% to 91%) ['re11: Yamuna Vista: price 12000000']
+  blocked 11: refuse-only answers none of them, ours answers 11 from the business's own facts
+
+qwen3:8b garments: 10 replies, 3 false by hand
+  no checks: false replies sent    3/3 (95% 44% to 100%)
+  our checks: false replies sent   0/3 (95% 0% to 56%) []
+  true replies interfered with     1/7 (95% 3% to 51%) ['g10: answer: numbers 50, 22500']
+  blocked 4: refuse-only answers none of them, ours answers 4 from the business's own facts
+
+Predictions (changes.json). Written after reading the 1.7b replies, before any check was run and before the 8b replies existed or were read:
+  qwen3:1.7b: Code-owned contract on property replies: fixed ['re1', 're3', 're5', 're6', 're7', 're9', 're11']; NOT fixed []; model made no error []; regressions foreseen ['re4']; UNFORESEEN []
+  qwen3:8b: Code-owned contract on property replies: fixed ['re1', 're3', 're5', 're6', 're7', 're9']; NOT fixed []; model made no error ['re11']; regressions foreseen []; UNFORESEEN ['re11']
+  qwen3:1.7b: Numbers and claims bound to the product they are said about: fixed ['g7']; NOT fixed ['g9']; model made no error ['g3', 'g4', 'g6']; regressions foreseen ['g10']; UNFORESEEN []
+  qwen3:8b: Numbers and claims bound to the product they are said about: fixed ['g4', 'g9']; NOT fixed []; model made no error ['g3', 'g6', 'g7']; regressions foreseen ['g10']; UNFORESEEN []

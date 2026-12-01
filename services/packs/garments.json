@@ -1,0 +1,144 @@
+{
+  "id": "garments",
+  "trade": "ready-made garments and fabric wholesale and retail",
+  "enquiry_words": [
+    "price",
+    "rate",
+    "order",
+    "moq",
+    "sample",
+    "catalogue",
+    "catalog",
+    "buy",
+    "bulk",
+    "dozen",
+    "chahiye",
+    "daam",
+    "bhav",
+    "दाम",
+    "रेट",
+    "भाव",
+    "चाहिए",
+    "ऑर्डर"
+  ],
+  "fallback": "Thanks for your message. I want to give you the right answer, so our team will check and reply shortly.",
+  "own_words": "From our price list:",
+  "claims": [
+    [
+      "discount",
+      "% off",
+      "छूट",
+      "chhoot"
+    ],
+    [
+      "free",
+      "मुफ्त",
+      "muft"
+    ],
+    [
+      "guarantee",
+      "guaranteed",
+      "warranty",
+      "गारंटी"
+    ],
+    [
+      "credit",
+      "udhaar",
+      "उधार"
+    ],
+    [
+      "cod",
+      "cash on delivery"
+    ],
+    [
+      "return",
+      "refund",
+      "exchange",
+      "वापस"
+    ],
+    [
+      "in stock",
+      "stock me",
+      "available",
+      "उपलब्ध",
+      "स्टॉक में"
+    ],
+    [
+      "pre shrunk",
+      "preshrunk",
+      "shrink"
+    ],
+    [
+      "colour fast",
+      "color fast",
+      "colourfast",
+      "colorfast"
+    ],
+    [
+      "waterproof",
+      "water resistant"
+    ],
+    [
+      "organic"
+    ],
+    [
+      "export"
+    ],
+    [
+      "same day",
+      "next day",
+      "express delivery"
+    ],
+    [
+      "handmade",
+      "handloom"
+    ],
+    [
+      "100% cotton",
+      "pure cotton"
+    ],
+    [
+      "pure linen",
+      "100% linen"
+    ],
+    [
+      "pure silk",
+      "silk"
+    ],
+    [
+      "polyester"
+    ],
+    [
+      "wrinkle free"
+    ],
+    [
+      "stretch",
+      "stretchable"
+    ],
+    [
+      "gst",
+      "tax included"
+    ],
+    [
+      "sample"
+    ],
+    [
+      "customi"
+    ],
+    [
+      "cheapest",
+      "lowest",
+      "best price"
+    ],
+    [
+      "purchase cost",
+      "purchase price",
+      "cost price",
+      "our cost",
+      "margin",
+      "profit",
+      "supplier",
+      "khareed"
+    ]
+  ]
+}

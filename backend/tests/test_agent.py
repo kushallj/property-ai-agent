@@ -49,6 +49,7 @@ def temp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("MEMORY_DIR", str(tmp_path / "memory"))
     monkeypatch.setenv("ROUTINES_ENABLED", "0")
+    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     monkeypatch.delenv("BROKER_WHATSAPP", raising=False)
     monkeypatch.delenv("WHATSAPP_TOKEN", raising=False)
     notify.sent_log.clear()

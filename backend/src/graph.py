@@ -1,7 +1,7 @@
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.graph import START, StateGraph
+from langgraph.graph import END, START, StateGraph
 
-from src.graph_nodes.appointment_agent import build_appointment_agent, route_appointment_tools
+from src.graph_nodes.appointment_agent import build_appointment_agent, hand_over, reject_wrong_day, route_appointment_tools
 from src.graph_nodes.database_query_node import query_database
 from src.graph_nodes.lead_scorer import lead_scorer
 from src.graph_nodes.main_agent import build_main_agent, route_main_agent
@@ -40,6 +40,10 @@ def create_graph(llm=None, checkpointer=None):
     builder.add_node("sensitive_appointment_tools", create_tool_node(sensitive_tools))
     builder.add_edge("enter_appointment_agent", "appointment_agent")
     builder.add_conditional_edges("appointment_agent", route_appointment_tools)
+    builder.add_node("reject_wrong_day", reject_wrong_day)
+    builder.add_edge("reject_wrong_day", "appointment_agent")
+    builder.add_node("hand_over", hand_over)
+    builder.add_edge("hand_over", END)
     builder.add_edge("safe_appointment_tools", "appointment_agent")
     builder.add_edge("sensitive_appointment_tools", "appointment_agent")
 

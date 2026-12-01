@@ -21,18 +21,20 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import campaigns, tenancy
+from src import campaigns, services, tenancy, trace
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
@@ -150,7 +152,7 @@ MATCH_FIELDS = ("listing_id", "project", "builder", "locality", "city", "bhk", "
 LIMIT_REPLY = "Thanks for your message! Our team will get back to you shortly."
 
 
-def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str]) -> dict:
+def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], message_id: str = "") -> dict:
     """Run one turn for one broker; message the customer and, if needed, ask the broker for approval."""
     usage = db.get_usage(t.id)
     if t.ai_monthly_limit and usage["ai_turns"] >= t.ai_monthly_limit:
@@ -161,6 +163,19 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                       f"{lead.get('name') or lead.get('phone') or 'a customer'}: {text[:200]}", t)
         return {"reply": LIMIT_REPLY, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "limit_reached": True}
+    if t.uses_services:
+        db.add_usage(t.id, "ai_turns")
+        started = time.monotonic()
+        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8))
+        tr = r.get("trace") or {}
+        trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
+                   "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000))
+        if reply_to:
+            send_whatsapp(reply_to, r["text"], t)
+        if r["needs_human"]:
+            notify_broker(f"New enquiry needs you: {lead.get('name') or ''} {lead.get('phone') or ''}\n{text[:300]}", t)
+        return {"reply": r["text"], "approval_code": None, "lead_score": {}, "approval_summary": None,
+                "criteria": {}, "lead": lead, "matches": [], "needs_human": r["needs_human"]}
     with _locks[thread_id]:
         result = run_turn(graph(), thread_id, text, lead, tenant=t.id)
         db.add_usage(t.id, "ai_turns")
@@ -171,6 +186,8 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                 result.reply = "Let me confirm this slot with our advisor. I'll message you here in a few minutes."
         if result.reply and reply_to:
             send_whatsapp(reply_to, result.reply, t)
+        if result.needs_human:
+            notify_broker(f"The assistant handed this customer to you: {lead.get('name') or ''} {lead.get('phone') or ''}\n{text[:300]}", t)
         state = graph().get_state(config_for(thread_id, t.id)).values
         return {"reply": result.reply, "approval_code": approval_code, "lead_score": result.lead_score,
                 "approval_summary": (db.get_approval(approval_code) or {}).get("summary") if approval_code else None,
@@ -252,14 +269,34 @@ async def receive(request: Request, background: BackgroundTasks):
                 elif msg.get("type") == "interactive":
                     reply = msg["interactive"].get("button_reply") or msg["interactive"].get("list_reply") or {}
                     text = reply.get("title", "")
+                elif msg.get("type") in ("audio", "voice") and services.enabled():
+                    background.add_task(route_voice, t.id, sender, (msg.get("audio") or msg.get("voice") or {}).get("id", ""), names.get(sender), msg.get("id", ""))
+                    continue
                 else:
                     send_whatsapp(sender, "Sorry, I can read text messages only for now. Please type your question.", t)
                     continue
-                background.add_task(route_inbound, t.id, sender, text, names.get(sender))
+                background.add_task(route_inbound, t.id, sender, text, names.get(sender), msg.get("id", ""))
     return {"status": "ok"}  # Meta needs a fast 200; work happens in the background
 
 
-def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional[str]) -> None:
+def route_voice(tenant_id: str, sender: str, media_id: str, profile_name: Optional[str], message_id: str) -> None:
+    t = tenancy.get(tenant_id)
+    if not t:
+        return
+    try:
+        text = services.transcribe(*services.whatsapp_voice(media_id, t.wa_token())).strip()
+    except services.ServiceError as exc:
+        send_whatsapp(sender, exc.detail if exc.status == 400 else "I couldn't hear that. Please try again or type it.", t)
+        return
+    if not text:
+        send_whatsapp(sender, "I couldn't hear that. Please try again or type it.", t)
+        return
+    if _digits(sender) == _digits(t.broker_number()):
+        send_whatsapp(sender, f'I heard: "{text}"', t)  # the owner can catch a mishearing before confirming anything
+    route_inbound(tenant_id, sender, text, profile_name, message_id)
+
+
+def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional[str], message_id: str = "") -> None:
     t = tenancy.get(tenant_id)
     if not t:
         return
@@ -267,6 +304,9 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         broker = _digits(t.broker_number())
         if broker and _digits(sender) == broker:
             m = re.match(r"\s*(yes|no|haan|nahi)\s+([0-9a-f]{4})\b\s*(.*)", text, re.I | re.S)
+            if not m and services.enabled():
+                send_whatsapp(sender, services.turn("owner", t.id, f"wa:{broker}", text, message_id or secrets.token_hex(8))["text"], t)
+                return
             if not m:
                 send_whatsapp(sender, "To approve a visit reply YES <code>, to decline reply NO <code> <reason>.", t)
                 return
@@ -289,11 +329,19 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         if check["action"] == "campaign_reply":
             lead["source"] = f"Campaign: {check['campaign']}"
             memory.add_notes(thread_id, [f"Replied to the '{check['campaign']}' WhatsApp campaign"], by="agent")
-        handle_customer(t, thread_id, text, lead, reply_to=sender)
+        handle_customer(t, thread_id, text, lead, reply_to=sender, message_id=message_id)
+    except services.ServiceError as exc:
+        logger.error("Service error for %s: %s", t.id, exc.detail)
+        send_whatsapp(sender, exc.detail if exc.status == 400 else LIMIT_REPLY, t)
+        if _digits(sender) != _digits(t.broker_number()):
+            notify_broker(f"A customer message needs you: {sender}\n{text[:300]}", t)
     except HTTPException as exc:
-        send_whatsapp(sender, str(exc.detail), t)
+        logger.error("Customer message for %s failed: %s", t.id, exc.detail)
+        send_whatsapp(sender, LIMIT_REPLY, t)  # customers never see configuration errors
     except Exception:
         logger.exception("Failed to handle message for %s from %s", t.id, sender)
+        send_whatsapp(sender, LIMIT_REPLY, t)  # never leave a customer in silence
+        notify_broker(f"The assistant couldn't answer {sender}. Please reply yourself:\n{text[:300]}", t)
 
 
 # ---------- broker API ----------
@@ -321,6 +369,12 @@ class CsvIn(BaseModel):
 @app.get("/")
 def health():
     return {"status": "ok", "service": "real-estate-agent-india"}
+
+
+@protected.get("/traces")
+def traces(limit: int = Query(default=100, ge=1, le=500), t: Tenant = Depends(current_tenant)):
+    """Why each recent reply was sent, replaced or handed to a person. Contains no customer messages."""
+    return {"summary": trace.summary(t.id), "turns": trace.recent(t.id, limit)}
 
 
 @protected.get("/me")
@@ -392,6 +446,72 @@ def run_routine(name: str, t: Tenant = Depends(current_tenant)):
     if name not in {r.name for r in ROUTINES}:
         raise HTTPException(404, f"No routine {name}")
     return run_due(force=name, tenant=t.id)
+
+
+# ---------- knowledge, tasks and Telegram (Rust services) ----------
+class DocIn(BaseModel):
+    id: str
+    title: str
+    text: Optional[str] = None
+    csv: Optional[str] = None
+
+
+class TaskIn(BaseModel):
+    title: str
+    board: str = "General"
+    priority: int = 2
+    due: Optional[str] = None
+    assignee: Optional[str] = None
+
+
+class StatusIn(BaseModel):
+    status: Literal["todo", "doing", "blocked", "done"]
+
+
+@app.exception_handler(services.ServiceError)
+async def service_error(_request: Request, exc: services.ServiceError):
+    return JSONResponse({"detail": exc.detail}, exc.status)
+
+
+@protected.post("/knowledge")
+def add_knowledge(body: DocIn, t: Tenant = Depends(current_tenant)):
+    return services.call("knowledge", "POST", f"/v1/{t.id}/docs", body.model_dump(exclude_none=True), timeout=300)
+
+
+@protected.delete("/knowledge/{doc_id}")
+def delete_knowledge(doc_id: str, t: Tenant = Depends(current_tenant)):
+    return services.call("knowledge", "DELETE", f"/v1/{t.id}/docs/{quote(doc_id, safe='')}")
+
+
+@protected.get("/tasks")
+def list_tasks(t: Tenant = Depends(current_tenant)):
+    return services.call("work", "GET", f"/v1/{t.id}/tasks")
+
+
+@protected.post("/tasks")
+def add_task(body: TaskIn, t: Tenant = Depends(current_tenant)):
+    return services.call("work", "POST", f"/v1/{t.id}/tasks", body.model_dump(exclude_none=True))
+
+
+@protected.post("/tasks/{task_id}/status")
+def task_status(task_id: int, body: StatusIn, t: Tenant = Depends(current_tenant)):
+    return services.call("work", "POST", f"/v1/{t.id}/tasks/{task_id}/status", body.model_dump())
+
+
+@protected.get("/plan")
+def day_plan(t: Tenant = Depends(current_tenant)):
+    return services.call("work", "GET", f"/v1/{t.id}/plan")
+
+
+@protected.post("/telegram/pair")
+def telegram_pair(t: Tenant = Depends(current_tenant)):
+    """A one-time code (15 minutes). The owner sends "/start <code>" to the bot."""
+    return services.call("assistant", "POST", f"/v1/{t.id}/pair")
+
+
+@protected.delete("/telegram/pair")
+def telegram_unpair(t: Tenant = Depends(current_tenant)):
+    return services.call("assistant", "DELETE", f"/v1/{t.id}/pair")
 
 
 # ---------- campaigns ----------
@@ -508,6 +628,7 @@ class TenantIn(BaseModel):
     ai_monthly_limit: Optional[int] = 300
     campaign_hours: Optional[str] = None
     notes: Optional[str] = None
+    business_type: str = "real_estate"
     sample_listings: bool = False
 
 
@@ -524,6 +645,7 @@ class TenantUpdate(BaseModel):
     campaign_hours: Optional[str] = None
     status: Optional[str] = None
     notes: Optional[str] = None
+    business_type: Optional[str] = None
 
 
 @platform.get("/tenants")

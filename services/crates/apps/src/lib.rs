@@ -1,0 +1,175 @@
+//! HTTP faces of the three services, kept as functions so tests run them for real.
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, State},
+    http::HeaderMap,
+    routing::{delete, get, post},
+};
+use biz_adapters::{
+    http::{Fail, secured},
+    models::Endpoint,
+    telegram::Pairing,
+};
+use biz_core::{
+    Error,
+    assistant::{Assistant, Clock, Reply},
+    knowledge::{Answerable, Knowledge},
+    tenant::Tenant,
+    work::*,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+type Out<T> = Result<Json<T>, Fail>;
+
+type K = State<Arc<Knowledge>>;
+#[derive(Deserialize)]
+struct Doc {
+    id: String,
+    title: String,
+    text: Option<String>,
+    csv: Option<String>,
+}
+#[derive(Deserialize)]
+struct Query {
+    query: String,
+    limit: Option<usize>,
+}
+pub fn knowledge(k: Arc<Knowledge>, token: String) -> Router {
+    let routes = Router::new()
+        .route("/v1/{t}/docs", post(put_doc))
+        .route("/v1/{t}/docs/{id}", delete(drop_doc))
+        .route("/v1/{t}/search", post(search));
+    secured(
+        routes
+            .layer(DefaultBodyLimit::max(10_000_000))
+            .with_state(k),
+        token,
+    )
+}
+async fn put_doc(State(k): K, Path(t): Path<String>, Json(d): Json<Doc>) -> Out<Value> {
+    let t = Tenant::parse(&t)?;
+    let (n, degraded) = match (d.text, d.csv) {
+        (Some(x), None) => k.put_text(&t, &d.id, &d.title, &x).await?,
+        (None, Some(x)) => k.put_csv(&t, &d.id, &d.title, &x).await?,
+        _ => return Err(Error::Invalid("send either text or csv".into()).into()),
+    };
+    Ok(Json(json!({"entries": n, "degraded": degraded})))
+}
+async fn drop_doc(State(k): K, Path((t, id)): Path<(String, String)>) -> Out<Value> {
+    k.delete(&Tenant::parse(&t)?, &id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+async fn search(State(k): K, Path(t): Path<String>, Json(q): Json<Query>) -> Out<Answerable> {
+    Ok(Json(
+        k.search(&Tenant::parse(&t)?, &q.query, q.limit.unwrap_or(6).min(20))
+            .await?,
+    ))
+}
+
+#[derive(Clone)]
+struct Board {
+    work: Arc<Work>,
+    clock: Arc<dyn Clock>,
+}
+#[derive(Deserialize)]
+struct SetStatus {
+    status: Status,
+}
+pub fn work(work: Arc<Work>, clock: Arc<dyn Clock>, token: String) -> Router {
+    let routes = Router::new()
+        .route("/v1/{t}/tasks", get(tasks).post(add_task))
+        .route("/v1/{t}/tasks/{id}", get(task))
+        .route("/v1/{t}/tasks/{id}/status", post(set_status))
+        .route("/v1/{t}/plan", get(plan));
+    secured(routes.with_state(Board { work, clock }), token)
+}
+async fn tasks(State(b): State<Board>, Path(t): Path<String>) -> Out<Vec<Task>> {
+    Ok(Json(b.work.list(&Tenant::parse(&t)?)?))
+}
+async fn add_task(
+    State(b): State<Board>,
+    Path(t): Path<String>,
+    Json(n): Json<NewTask>,
+) -> Out<Task> {
+    Ok(Json(b.work.add(&Tenant::parse(&t)?, n)?))
+}
+async fn task(State(b): State<Board>, Path((t, id)): Path<(String, u64)>) -> Out<Task> {
+    Ok(Json(b.work.get(&Tenant::parse(&t)?, id)?))
+}
+async fn set_status(
+    State(b): State<Board>,
+    Path((t, id)): Path<(String, u64)>,
+    Json(s): Json<SetStatus>,
+) -> Out<Task> {
+    Ok(Json(b.work.set_status(
+        &Tenant::parse(&t)?,
+        id,
+        s.status,
+    )?))
+}
+async fn plan(State(b): State<Board>, Path(t): Path<String>) -> Out<Plan> {
+    Ok(Json(b.work.plan(&Tenant::parse(&t)?, b.clock.today())?))
+}
+
+#[derive(Clone)]
+pub struct Desk {
+    pub assistant: Arc<Assistant>,
+    pub pairing: Arc<Pairing>,
+    pub stt: Option<Endpoint>,
+}
+#[derive(Deserialize)]
+struct Turn {
+    from: String,
+    text: String,
+    message_id: String,
+}
+pub fn assistant(d: Desk, token: String) -> Router {
+    let routes = Router::new()
+        .route("/v1/{t}/owner", post(owner))
+        .route("/v1/{t}/customer", post(customer))
+        .route("/v1/{t}/pair", post(pair).delete(unpair))
+        .route("/v1/transcribe", post(transcribe));
+    secured(
+        routes.layer(DefaultBodyLimit::max(5_000_000)).with_state(d),
+        token,
+    )
+}
+async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
+    Ok(Json(
+        d.assistant
+            .owner(&Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
+            .await?,
+    ))
+}
+async fn customer(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
+    Ok(Json(
+        d.assistant
+            .customer(&Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
+            .await?,
+    ))
+}
+async fn pair(State(d): State<Desk>, Path(t): Path<String>) -> Out<Value> {
+    Ok(Json(json!({"code": d.pairing.code(&Tenant::parse(&t)?)?})))
+}
+async fn unpair(State(d): State<Desk>, Path(t): Path<String>) -> Out<Value> {
+    Ok(Json(
+        json!({"removed": d.pairing.unpair(&Tenant::parse(&t)?)?}),
+    ))
+}
+async fn transcribe(State(d): State<Desk>, h: HeaderMap, body: Bytes) -> Out<Value> {
+    let stt = d
+        .stt
+        .ok_or_else(|| Error::Unavailable("speech recognition".into()))?;
+    let mime = h
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or("audio/ogg")
+        .to_string();
+    Ok(Json(
+        json!({"text": stt.transcribe(body.to_vec(), &mime).await?}),
+    ))
+}

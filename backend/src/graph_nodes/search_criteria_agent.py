@@ -7,6 +7,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, Field
 
+from src.grounding import keep_stated, keep_supported
 from src.util import memory
 from src.util.create_node import message_text
 from src.util.india import parse_inr
@@ -84,6 +85,9 @@ def build_search_criteria_agent(llm):
         try:
             extraction = extractor.invoke(messages)
             criteria, lead = normalise(extraction)
+            said = "\n".join(customer_lines)
+            criteria = keep_stated(keep_supported(criteria, said), customer_lines, current["criteria"])
+            lead = keep_supported(lead, said)
         except Exception as exc:  # keep the conversation going if extraction fails
             logger.warning("Search criteria extraction failed: %s", exc)
             return {}

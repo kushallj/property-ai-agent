@@ -1,0 +1,6 @@
+[
+ {"change":"Code-owned contract on property replies","evidence":"Qwen3 8B invented 'east facing' and 'Gym' in two real runs","component":"src/reply_guard.py",
+  "predicted_fixes":["re1","re3","re5","re6","re7","re9","re11"],"at_risk":["re4","re8"]},
+ {"change":"Numbers and claims bound to the product they are said about","evidence":"The old check only asked whether a number existed anywhere in the sources","component":"services/crates/core/src/contract.rs",
+  "predicted_fixes":["g3","g4","g6","g7","g9"],"at_risk":["g8","g10"]}
+]

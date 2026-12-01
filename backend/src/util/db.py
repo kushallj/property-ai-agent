@@ -79,11 +79,17 @@ CREATE TABLE IF NOT EXISTS usage (
     tenant_id TEXT, month TEXT, ai_turns INTEGER DEFAULT 0, template_messages INTEGER DEFAULT 0,
     PRIMARY KEY (tenant_id, month)
 );
+CREATE TABLE IF NOT EXISTS turn_traces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, thread_id TEXT, contract TEXT, model TEXT,
+    steps TEXT, ms INTEGER, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_traces_tenant ON turn_traces (tenant_id, id);
 """
 
 # Columns added after the first release. Older databases get them on first connect;
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
+    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},
     "approvals": {"tenant_id": "TEXT DEFAULT 'default'"},

@@ -51,7 +51,7 @@ Rules:
 - city: one of Bengaluru, Pune, Mumbai, Hyderabad, Noida, Gurugram, Chennai, Ahmedabad, Delhi when mentioned or implied by a locality (Whitefield -> Bengaluru, Hinjewadi -> Pune, Thane/Navi Mumbai -> Mumbai, Gachibowli -> Hyderabad, Sector 150 -> Noida, Golf Course Road -> Gurugram).
 - locality: the neighbourhood if mentioned, e.g. "Whitefield", "Baner", "Sector 150".
 - bhk: number of bedrooms ("2BHK" -> 2).
-- min_budget / max_budget: keep the customer's units as text, e.g. "80 L", "1.2 Cr". "under 80 lakh" -> max "80 L" only. "around 1.5 Cr" -> min "1.35 Cr", max "1.65 Cr". "50-60 lakh" -> "50 L" and "60 L".
+- min_budget / max_budget: keep the customer's units as text, e.g. "80 L", "1.2 Cr". "under 80 lakh" -> max "80 L" only. "50-60 lakh" -> "50 L" and "60 L".
 - timeline_months: months until they want to buy or move ("immediately" -> 1, "next year" or "just looking" -> 12).
 - financing: "ready" if loan sanctioned/pre-approved or paying from own funds, "needs_loan" if they need a home loan.
 - purpose: "investment" for rental/returns, "self_use" for living in it.

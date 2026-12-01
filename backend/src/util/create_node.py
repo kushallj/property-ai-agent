@@ -1,10 +1,17 @@
-from langchain_core.messages import AIMessage, ToolMessage
+import logging
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from langgraph.prebuilt import ToolNode
 
+from src import trace
 from src.util import memory
 from src.util.india import format_inr, now_ist
 from src.util.state import State
+
+
+logger = logging.getLogger(__name__)
+HANDOVER = "Let me ask our advisor to help you with this. They will message you here shortly."
 
 
 def message_text(msg) -> str:
@@ -89,7 +96,30 @@ class Assistant:
             if result.tool_calls or message_text(result).strip():
                 break
             inputs["messages"] = list(inputs["messages"]) + [("user", "Respond with a real output.")]
+        if not result.tool_calls and not message_text(result).strip():
+            trace.note("reply", "empty")  # three empty answers: never leave the customer in silence
+            result = AIMessage(content=HANDOVER, id=result.id)
+        elif not result.tool_calls:
+            result = checked(result, state, tenant.id)
+        elif message_text(result).strip():
+            result = result.model_copy(update={"content": ""})  # text beside a tool call is never checked, so never kept
         return {"messages": result}
+
+
+def checked(result: AIMessage, state: State, tenant_id: str) -> AIMessage:
+    """Swap a reply that claims something its listing doesn't say. Done before saving, so the
+    false claim never enters the conversation history either."""
+    from src.reply_guard import listing_reply, problem
+    from src.util import db
+    matches, lead = state.get("matches") or [], state.get("lead") or {}
+    said = "\n".join(message_text(m) for m in state["messages"] if isinstance(m, HumanMessage))
+    why = problem(message_text(result), matches, db.list_listings(tenant_id), said)
+    trace.note("reply", "replaced" if why else "passed", why or "")
+    if not why:
+        return result
+    logger.warning("Reply for %s replaced: %s", tenant_id, why)
+    text = listing_reply(matches, lead.get("language") == "hinglish", bool(lead.get("timeline") or lead.get("timeline_months")), bool(lead.get("nri")))
+    return AIMessage(content=text, id=result.id)
 
 
 def ack_tool_calls(ai_message: AIMessage, first: str, rest: str = "Skipped: handle one request at a time.") -> list[ToolMessage]:

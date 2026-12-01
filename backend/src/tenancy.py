@@ -22,7 +22,8 @@ from src.util.india import now_ist
 DEFAULT = db.DEFAULT_TENANT
 EDITABLE = ("name", "assistant_name", "broker_whatsapp", "whatsapp_phone_number_id", "whatsapp_token",
             "whatsapp_business_account_id", "whatsapp_app_secret", "daily_limit", "ai_monthly_limit",
-            "campaign_hours", "status", "notes")
+            "campaign_hours", "status", "notes", "business_type")
+BUSINESS_TYPES = ("real_estate", "garments")  # a type is listed only once it has been built and tested
 SECRETS = ("whatsapp_token", "whatsapp_app_secret")
 
 
@@ -42,6 +43,11 @@ class Tenant:
     status: str = "active"
     notes: Optional[str] = None
     created_at: Optional[str] = None
+    business_type: Optional[str] = "real_estate"
+
+    @property
+    def uses_services(self) -> bool:
+        return (self.business_type or "real_estate") != "real_estate"
 
     @property
     def is_default(self) -> bool:
@@ -174,6 +180,9 @@ def create(name: str, tenant_id: Optional[str] = None, **fields) -> tuple[Tenant
     pid = fields.get("whatsapp_phone_number_id")
     if pid and by_phone_number_id(pid) and by_phone_number_id(pid).id != tid and os.getenv("WHATSAPP_PHONE_NUMBER_ID") != pid:
         raise ValueError("That WhatsApp number is already connected to another broker")
+    fields["business_type"] = fields.get("business_type") or "real_estate"
+    if fields["business_type"] not in BUSINESS_TYPES:
+        raise ValueError(f"business_type must be one of: {', '.join(BUSINESS_TYPES)}")
     key = new_key(tid)
     values = {k: fields.get(k) for k in EDITABLE if k not in ("name", "status")}
     with db.connect() as conn:
@@ -191,6 +200,8 @@ def update(tenant_id: str, **fields) -> Tenant:
     changes = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
     if changes.get("status") and changes["status"] not in ("active", "paused"):
         raise ValueError("status must be active or paused")
+    if changes.get("business_type") and changes["business_type"] not in BUSINESS_TYPES:
+        raise ValueError(f"business_type must be one of: {', '.join(BUSINESS_TYPES)}")
     pid = changes.get("whatsapp_phone_number_id")
     if pid:
         other = by_phone_number_id(pid)
