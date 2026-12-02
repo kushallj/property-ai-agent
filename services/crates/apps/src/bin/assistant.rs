@@ -5,7 +5,8 @@ use biz_adapters::{
     store::Redb,
     telegram::{Pairing, Telegram},
 };
-use biz_core::assistant::{Assistant, Ports};
+use biz_adapters::gst::GstApi;
+use biz_core::{assistant::{Assistant, Ports}, kyc::{GstRegistry, Kyc}};
 use std::sync::Arc;
 fn var(k: &str, d: &str) -> String {
     std::env::var(k)
@@ -19,6 +20,10 @@ async fn main() {
     let store = Arc::new(Redb::open(&var("DATA", "data/assistant.redb")).expect("database"));
     let llm = Endpoint::from_env("LLM")
         .expect("set LLM_URL and LLM_MODEL to an OpenAI-compatible open-model server");
+    // GST portal checks need a paid verification service; without one, numbers get the offline check only.
+    let registry = GstApi::from_env().map(|g| Arc::new(g) as Arc<dyn GstRegistry>);
+    println!("assistant: GST portal checks {}", if registry.is_some() { "on" } else { "off (format check only)" });
+    let kyc = Arc::new(Kyc::new(store.clone(), registry));
     let pack = include_str!("../../../../packs/garments.json");
     let assistant = Arc::new(Assistant::new(
         Ports {
@@ -34,6 +39,7 @@ async fn main() {
             )),
             clock: Arc::new(India),
             codes: Arc::new(SecureCodes),
+            kyc: kyc.clone(),
         },
         pack,
     ).expect("pack"));
@@ -57,6 +63,7 @@ async fn main() {
         biz_apps::assistant(
             biz_apps::Desk {
                 assistant,
+                kyc,
                 pairing,
                 stt,
             },

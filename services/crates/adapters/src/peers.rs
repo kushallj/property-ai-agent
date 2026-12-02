@@ -1,6 +1,6 @@
 //! Clients for the other services and the existing Python API.
 use async_trait::async_trait;
-use biz_core::{Error, Result, assistant::*, knowledge::Answerable, tenant::Tenant, work::*};
+use biz_core::{Error, Result, assistant::*, knowledge::Answerable, media::Photo, tenant::Tenant, work::*};
 use reqwest::{Client, Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -60,6 +60,10 @@ impl KnowledgePort for Peer {
             t,
         )
         .await
+    }
+    async fn photos(&self, t: &Tenant, query: &str) -> Result<Vec<Photo>> {
+        self.call(Method::POST, &format!("/v1/{}/photos/find", t.as_str()), Some(json!({"query": query})), t)
+            .await
     }
 }
 #[async_trait]

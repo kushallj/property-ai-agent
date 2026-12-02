@@ -19,7 +19,14 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha2 = "0.10"
+hmac = "0.12"
 
 [profile.release]
 lto = "thin"
 strip = true
+
+# Image decoding is slow unoptimised; this keeps tests quick without slowing our own code's builds.
+[profile.dev.package."*"]
+opt-level = 2

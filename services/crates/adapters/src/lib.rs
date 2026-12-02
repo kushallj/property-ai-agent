@@ -1,3 +1,5 @@
+pub mod blobs;
+pub mod gst;
 pub mod http;
 pub mod models;
 pub mod peers;

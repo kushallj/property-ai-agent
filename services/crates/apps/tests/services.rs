@@ -10,7 +10,7 @@ use biz_adapters::{
     store::Redb,
     telegram::{Pairing, Telegram},
 };
-use biz_core::{Store, assistant::*, knowledge::*, tenant::Tenant, work::Work};
+use biz_core::{Store, assistant::*, knowledge::*, kyc::Kyc, tenant::Tenant, work::Work};
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 use std::sync::{
@@ -131,8 +131,12 @@ async fn stack() -> Stack {
         .route("/file/{b}/{f}", get(|| async { "ogg" }))
         .with_state(w.clone()))
     .await;
+    let kdb = db();
+    let media = std::env::temp_dir().join(format!("biz-media-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let blobs = Arc::new(biz_adapters::blobs::Disk::new(media.to_str().unwrap(), "https://shop.example"));
+    let photos = Arc::new(biz_core::media::Photos::new(kdb.clone(), blobs));
     let know = up(biz_apps::knowledge(
-        Arc::new(Knowledge::new(db(), None, None)),
+        biz_apps::Shelf { knowledge: Arc::new(Knowledge::new(kdb, None, None)), photos },
         TOKEN.into(),
     ))
     .await;
@@ -143,6 +147,7 @@ async fn stack() -> Stack {
     ))
     .await;
     let pack = include_str!("../../../packs/garments.json");
+    let kyc = Arc::new(Kyc::new(db(), None));
     let a = Arc::new(Assistant::new(
         Ports {
             llm: Arc::new(Endpoint::new(&out, "m", None, 5)),
@@ -151,6 +156,7 @@ async fn stack() -> Stack {
             sales: Arc::new(Peer::new(&out, "admin")),
             clock: Arc::new(Tuesday),
             codes: Arc::new(Code),
+            kyc: kyc.clone(),
         },
         pack,
     ).unwrap());
@@ -159,6 +165,7 @@ async fn stack() -> Stack {
     let desk = up(biz_apps::assistant(
         biz_apps::Desk {
             assistant: a.clone(),
+            kyc: kyc.clone(),
             pairing: pairing.clone(),
             stt: Some(Endpoint::new(&out, "w", None, 5)),
         },
@@ -379,6 +386,7 @@ async fn model_outage_still_captures_the_enquiry() {
             sales: Arc::new(Peer::new(&s.out, "admin")),
             clock: Arc::new(Tuesday),
             codes: Arc::new(Code),
+            kyc: Arc::new(Kyc::new(db(), None)),
         },
         pack,
     ).unwrap();
@@ -671,4 +679,314 @@ async fn reasoning_can_be_left_out_for_servers_that_reject_it() {
     assert_eq!(got[0]["reasoning_effort"], json!("none"));
     assert!(got[1].get("reasoning_effort").is_none(), "omitted, not null: {}", got[1]);
     assert_eq!(got[2]["reasoning_effort"], json!("low"));
+}
+
+// ---------- photos ----------
+use biz_core::media::{MAX_SIDE, shrink};
+fn picture(w: u32, h: u32, format: image::ImageFormat) -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, if x < w / 2 { 0 } else { 255 }]));
+    let mut out = std::io::Cursor::new(vec![]);
+    match format {
+        image::ImageFormat::Jpeg => image::DynamicImage::ImageRgba8(img).to_rgb8().write_to(&mut out, format).unwrap(),
+        _ => img.write_to(&mut out, format).unwrap(),
+    }
+    out.into_inner()
+}
+/// A JPEG whose EXIF says "turn 90 degrees clockwise to view", as phones save portrait photos.
+fn sideways_jpeg(w: u32, h: u32) -> Vec<u8> {
+    let jpeg = picture(w, h, image::ImageFormat::Jpeg);
+    let tiff: [u8; 26] = [b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend_from_slice(&tiff);
+    let len = (app1.len() + 2) as u16;
+    let mut out = jpeg[..2].to_vec();
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&jpeg[2..]);
+    out
+}
+fn size_of(jpeg: &[u8]) -> (u32, u32) {
+    let i = image::load_from_memory(jpeg).unwrap();
+    (i.width(), i.height())
+}
+#[test]
+fn phone_photos_are_shrunk_turned_upright_and_stripped() {
+    let big = picture(4000, 3000, image::ImageFormat::Jpeg);
+    let s = shrink(&big).unwrap();
+    assert_eq!((s.width, s.height), (MAX_SIDE, 960));
+    assert_eq!(size_of(&s.jpeg), (MAX_SIDE, 960));
+    assert!(s.jpeg.len() < big.len() / 3, "{} -> {}", big.len(), s.jpeg.len());
+    let side = shrink(&sideways_jpeg(400, 200)).unwrap();
+    assert_eq!((side.width, side.height), (200, 400), "portrait photos must not arrive lying down");
+    assert!(!side.jpeg.windows(4).any(|w| w == b"Exif"), "location and camera details removed");
+    let small = shrink(&picture(300, 200, image::ImageFormat::Png)).unwrap();
+    assert_eq!((small.width, small.height), (300, 200), "never enlarged");
+    let px = image::load_from_memory(&small.jpeg).unwrap().to_rgb8().get_pixel(10, 10).0;
+    assert!(px.iter().all(|c| *c > 240), "transparent becomes white, not black: {px:?}");
+    assert!(shrink(&picture(500, 500, image::ImageFormat::WebP)).is_ok());
+}
+#[test]
+fn bad_files_are_refused_politely_never_crash() {
+    let jpeg = picture(800, 600, image::ImageFormat::Jpeg);
+    let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec(); // no GIF encoder is built in, so a hand-made header
+    // a PNG header claiming 60000 x 60000 pixels: decoding it would need about 14 GB
+    let mut bomb = picture(1, 1, image::ImageFormat::Png);
+    bomb[16..24].copy_from_slice(&[0, 0, 0xEA, 0x60, 0, 0, 0xEA, 0x60]);
+    let mut oversized = jpeg.clone();
+    oversized.resize(16_000_000, 0);
+    for (name, bytes) in [("text", b"hello, not a photo".to_vec()), ("gif", gif), ("cut off", jpeg[..jpeg.len() / 3].to_vec()),
+                          ("bomb", bomb), ("over 15 MB", oversized), ("empty", vec![])] {
+        match shrink(&bytes) {
+            Err(biz_core::Error::Invalid(why)) => assert!(!why.is_empty(), "{name}"),
+            other => panic!("{name}: {:?}", other.map(|s| (s.width, s.height))),
+        }
+    }
+}
+#[tokio::test]
+async fn shops_upload_photos_and_customers_get_them() {
+    let s = stack().await;
+    s.catalogue().await;
+    let c = reqwest::Client::new();
+    let put = |product: &str, body: Vec<u8>| c.post(format!("{}/v1/shop/photos/{product}", s.know)).bearer_auth(TOKEN).body(body).send();
+    let first: Value = put("Cotton kurti", picture(3000, 3000, image::ImageFormat::Jpeg)).await.unwrap().json().await.unwrap();
+    assert_eq!((first["width"].as_u64(), first["product"].as_str()), (Some(1280), Some("Cotton kurti")));
+    let url = first["url"].as_str().unwrap().to_string();
+    assert!(url.starts_with("https://shop.example/media/shop/cotton-kurti-") && url.ends_with(".jpg"), "{url}");
+    let path = url.trim_start_matches("https://shop.example/media/");
+    let got = c.get(format!("{}/v1/media/{path}", s.know)).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(got.headers()["content-type"], "image/jpeg");
+    assert_eq!(size_of(&got.bytes().await.unwrap()).0, 1280);
+    // one shop can't read another's photo by changing the name in the address
+    let other = format!("{}/v1/media/other/{}", s.know, path.trim_start_matches("shop/"));
+    assert_eq!(c.get(other).bearer_auth(TOKEN).send().await.unwrap().status(), 404);
+    let list: Value = c.get(format!("{}/v1/shop/photos", s.know)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list[0]["product"], "Cotton kurti");
+    assert_eq!(list[1]["product"], "Linen shirt");
+    assert!(list[1]["photo"].is_null(), "products without a photo are listed so the owner sees what's missing");
+    // a new photo replaces the old one, file and all
+    let second: Value = put("cotton KURTI", picture(900, 600, image::ImageFormat::Png)).await.unwrap().json().await.unwrap();
+    assert_ne!(second["url"], first["url"]);
+    let old = c.get(format!("{}/v1/media/{path}", s.know)).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(old.status(), 404);
+    // a customer asks: the photo comes from the catalogue, and the model is not called
+    let before = s.w.asked.load(Ordering::SeqCst);
+    let r = s.ask("cotton kurti ka photo bhejo", "IGNORED").await;
+    assert_eq!(s.w.asked.load(Ordering::SeqCst), before);
+    assert_eq!((r.needs_human, r.trace.outcome.as_str()), (false, "photo"));
+    assert_eq!(r.media.len(), 1);
+    assert_eq!(r.media[0].url, second["url"].as_str().unwrap());
+    assert_eq!(r.media[0].caption, "cotton KURTI");
+    let none = s.ask("linen shirt photo please", "IGNORED").await;
+    assert!(none.media.is_empty() && none.needs_human, "no photo yet: the owner is told");
+    let bad = put("Linen shirt", b"not an image".to_vec()).await.unwrap();
+    assert_eq!(bad.status(), 400);
+    assert!(bad.text().await.unwrap().contains("JPEG, PNG or WebP"));
+    assert_eq!(c.delete(format!("{}/v1/shop/photos/Cotton%20kurti", s.know)).bearer_auth(TOKEN).send().await.unwrap().status(), 200);
+    assert!(s.ask("cotton kurti photo", "x").await.media.is_empty());
+}
+#[tokio::test]
+async fn r2_requests_are_signed_and_say_their_content() {
+    type Request = (String, String, Vec<(String, String)>, usize); // method, path, headers, body size
+    let seen: Arc<Mutex<Vec<Request>>> = Default::default();
+    let s2 = seen.clone();
+    let fake = up(Router::new().fallback(move |m: axum::http::Method, uri: axum::http::Uri, h: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+        let headers = h.iter().map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string())).collect();
+        s2.lock().unwrap().push((m.to_string(), uri.path().to_string(), headers, body.len()));
+        "ok"
+    }))
+    .await;
+    use biz_core::media::Blobs;
+    let r2 = biz_adapters::blobs::R2::new(&fake, "photos", "KEYID", "secret", "https://pub-x.r2.dev/");
+    r2.put("shop/a-1.jpg", vec![1, 2, 3], "image/jpeg").await.unwrap();
+    r2.delete("shop/a-1.jpg").await.unwrap();
+    assert!(r2.put("../x", vec![], "image/jpeg").await.is_err());
+    assert_eq!(r2.url("shop/a-1.jpg"), "https://pub-x.r2.dev/shop/a-1.jpg");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let (m, path, h, n) = &seen[0];
+    assert_eq!((m.as_str(), path.as_str(), *n), ("PUT", "/photos/shop/a-1.jpg", 3));
+    let get = |k: &str| h.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_default();
+    assert!(get("authorization").starts_with("AWS4-HMAC-SHA256 Credential=KEYID/") && get("authorization").contains("/auto/s3/aws4_request"));
+    assert_eq!(get("content-type"), "image/jpeg");
+    assert_eq!(get("x-amz-content-sha256"), "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81");
+    assert_eq!(seen[1].0, "DELETE");
+}
+
+// ---------- found by CodeRabbit on the photo pull request ----------
+#[test]
+fn product_ids_never_collide_and_are_always_safe_file_names() {
+    use biz_core::media::slug;
+    assert_ne!(slug("Kurti A+B"), slug("Kurti A-B"));
+    assert_ne!(slug("कुर्ती"), slug("कुर्ता"));
+    assert_eq!(slug("Cotton  Kurti"), slug("cotton kurti"), "case and spacing don't make a new product");
+    for name in ["कुर्ती", "café crème", "Kurti A+B", &"very long product name ".repeat(10), "!!!"] {
+        let id = slug(name);
+        assert!(!id.is_empty() && id.len() <= 60 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{name}: {id}");
+    }
+    assert_eq!(slug("  "), "");
+}
+#[test]
+fn panoramas_under_the_pixel_limit_are_accepted() {
+    let s = shrink(&picture(13_000, 1_000, image::ImageFormat::Png)).unwrap();
+    assert_eq!((s.width, s.height), (1280, 98));
+}
+#[test]
+fn the_same_product_spelled_twice_gives_one_photo() {
+    let h = |t: &str| Hit { doc_id: "d".into(), title: "List".into(), text: t.into() };
+    let rows = [h("item: Kurti; price: 450"), h("item: kurti; price: 470")];
+    assert_eq!(biz_core::contract::asked_products("kurti photo", &rows), ["Kurti"]);
+}
+#[tokio::test]
+async fn a_row_with_only_a_product_still_counts_as_a_product() {
+    let k = Knowledge::new(db(), None, None);
+    k.put_csv(&t("a"), "c", "List", "item,price\nKurti,\nLinen shirt,620\n").await.unwrap();
+    assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"]);
+    k.put_text(&t("a"), "note", "Policy", "Delivery: dispatch in 4 days after payment.
+Note: freight extra").await.unwrap();
+    assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"], "sentences in pasted notes are not products");
+}
+#[tokio::test]
+async fn photos_kept_on_disk_still_load_after_switching_to_r2() {
+    use biz_adapters::blobs::{Disk, Moved};
+    use biz_core::media::Blobs;
+    let dir = |n: &str| std::env::temp_dir().join(format!("biz-moved-{n}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let (old_dir, new_dir) = (dir("old"), dir("new"));
+    let before = Disk::new(old_dir.to_str().unwrap(), "https://app");
+    before.put("shop/kurti-1.jpg", b"old photo".to_vec(), "image/jpeg").await.unwrap();
+    // "R2" stands in as a second folder: what matters is which store is asked
+    let after = Moved { new: Disk::new(new_dir.to_str().unwrap(), "https://pub.r2.dev"), old: Disk::new(old_dir.to_str().unwrap(), "https://app") };
+    assert_eq!(after.get("shop/kurti-1.jpg").await.unwrap().as_deref(), Some(&b"old photo"[..]));
+    after.put("shop/shirt-2.jpg", b"new photo".to_vec(), "image/jpeg").await.unwrap();
+    assert_eq!(after.url("shop/shirt-2.jpg"), "https://pub.r2.dev/media/shop/shirt-2.jpg");
+    assert!(!old_dir.join("shop/shirt-2.jpg").exists(), "new photos go to the new store");
+    after.delete("shop/kurti-1.jpg").await.unwrap();
+    assert!(after.get("shop/kurti-1.jpg").await.unwrap().is_none(), "replacing an old photo still removes its file");
+}
+#[tokio::test]
+async fn hindi_product_names_get_photos_and_show_still_asks_for_words() {
+    let s = stack().await;
+    let r = s.post(format!("{}/v1/shop/docs", s.know), json!({"id": "cat", "title": "Price list", "csv": "item,price\nकुर्ती,450\n"})).await;
+    assert!(r.status().is_success());
+    let up = reqwest::Client::new().post(format!("{}/v1/shop/photos/{}", s.know, "%E0%A4%95%E0%A5%81%E0%A4%B0%E0%A5%8D%E0%A4%A4%E0%A5%80"))
+        .bearer_auth(TOKEN).body(picture(400, 300, image::ImageFormat::Jpeg)).send().await.unwrap();
+    assert_eq!(up.status(), 200, "{}", up.text().await.unwrap());
+    let photo = s.ask("कुर्ती फोटो", "IGNORED").await;
+    assert_eq!(photo.media.len(), 1, "{photo:?}");
+    let before = s.w.asked.load(Ordering::SeqCst);
+    let rate = s.ask("कुर्ती का रेट दिखाओ", "कुर्ती ₹450 की है।").await;
+    assert!(rate.media.is_empty() && s.w.asked.load(Ordering::SeqCst) == before + 1, "\"show\" alone means show the price, not a photo");
+}
+
+// ---------- buyer KYC ----------
+use biz_core::kyc::{Check, GstRegistry, Gstin, Registration, Step};
+const VALID: &str = "27AAPFU0939F1ZV"; // a published example GSTIN (Maharashtra)
+#[test]
+fn gst_numbers_are_checked_offline() {
+    let g = Gstin::parse(VALID).unwrap();
+    assert_eq!((g.as_str(), g.state()), (VALID, "Maharashtra"));
+    assert_eq!(Gstin::parse(" 27aapfu0939f1zv ").unwrap().as_str(), VALID, "case and spaces don't matter");
+    for (bad, why) in [("27AAPFU0939F1ZX", "mistyped"), ("00AAPFU0939F1ZV", "state code"), ("27AAPFU0939F1Z", "15 characters"),
+                       ("27AAPF10939F1ZV", "look like"), ("27AAPFU0939F0ZV", "look like")] {
+        let e = Gstin::parse(bad).unwrap_err();
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+    assert_eq!(Gstin::find("mera GST 27AAPFU0939F1ZV hai").unwrap().unwrap().as_str(), VALID);
+    assert_eq!(Gstin::find("27 AAPFU 0939 F1ZV").unwrap().unwrap().as_str(), VALID, "typed in groups");
+    assert!(Gstin::find("27AAPFU0939F1ZX please").unwrap().is_err());
+    assert!(Gstin::find("500 piece chahiye").is_none());
+}
+async fn kyc_rows(s: &Stack) -> Value {
+    reqwest::Client::new().get(format!("{}/v1/shop/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap()
+}
+#[tokio::test]
+async fn an_order_asks_for_kyc_one_step_at_a_time() {
+    let s = stack().await;
+    s.catalogue().await;
+    let first = s.ask("500 piece cotton kurti bhej do", "Cotton kurti is ₹450, minimum 50 pieces.").await;
+    assert!(first.text.starts_with("Cotton kurti is ₹450") && first.text.contains("GST number"), "{}", first.text);
+    assert!(first.needs_human && first.owner_note.as_deref().unwrap().contains("wants to order"));
+    let asked = s.w.asked.load(Ordering::SeqCst);
+    let typo = s.ask("27AAPFU0939F1ZX", "MODEL").await;
+    assert!(typo.text.contains("mistyped"), "{}", typo.text);
+    let mid = s.ask("cotton kurti ka rate?", "Cotton kurti is ₹450.").await;
+    assert_eq!(mid.text, "Cotton kurti is ₹450.", "a question in the middle is still answered");
+    let after_gst = s.ask("mera GST 27AAPFU0939F1ZV hai", "MODEL").await;
+    assert!(after_gst.text.contains("firm ka naam"), "{}", after_gst.text);
+    assert!(s.ask("Asha Textiles", "MODEL").await.text.contains("Billing address"));
+    assert!(s.ask("12 Ring Road, Surat", "MODEL").await.text.contains("transport"));
+    let done = s.ask("VRL Logistics, delivery Surat", "MODEL").await;
+    assert!(done.text.contains("details save"), "{}", done.text);
+    let note = done.owner_note.unwrap();
+    assert!(note.contains("KYC done") && note.contains("Asha Textiles") && note.contains(VALID) && note.contains("Surat") && note.contains("not verified"), "{note}");
+    assert_eq!(s.w.asked.load(Ordering::SeqCst), asked + 1, "only the rate question used the model; KYC answers never do");
+    let rows = kyc_rows(&s).await;
+    assert_eq!(rows[0]["step"], "done");
+    assert_eq!((rows[0]["check"].as_str(), rows[0]["state"].as_str(), rows[0]["city"].as_str()), (Some("format_ok"), Some("Maharashtra"), Some("Surat")));
+    assert!(s.say("shop", "o", "plan").await.contains("KYC done, confirm the order"));
+    assert!(s.say("shop", "o", "kyc").await.contains("1 buyers completed KYC"));
+    let again = s.ask("200 piece linen shirt order", "Linen shirt is ₹620, minimum 30 pieces.").await;
+    assert!(!again.text.contains("GST number"), "not asked twice");
+    // other businesses can't see it, and the owner can delete it
+    let other: Value = reqwest::Client::new().get(format!("{}/v1/other/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
+    assert_eq!(other, json!([]));
+    let del = reqwest::Client::new().delete(format!("{}/v1/shop/kyc/%2B91", s.desk)).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(del.status(), 200);
+    assert_eq!(kyc_rows(&s).await, json!([]));
+}
+#[tokio::test]
+async fn questions_about_rates_never_trigger_kyc() {
+    let s = stack().await;
+    s.catalogue().await;
+    for q in ["cotton kurti rate?", "50 pieces ka kitna hoga?", "linen shirt photo", "cotton kurti ka photo bhejo", "rate bhejo", "50 piece cotton kurti ka photo bhejo"] {
+        assert!(!s.ask(q, "Cotton kurti is ₹450.").await.text.contains("GST number"), "{q}");
+    }
+    assert_eq!(kyc_rows(&s).await, json!([]));
+}
+struct Portal(Option<Registration>, bool);
+#[async_trait::async_trait]
+impl GstRegistry for Portal {
+    async fn lookup(&self, _: &Gstin) -> biz_core::Result<Option<Registration>> {
+        if self.1 { Err(biz_core::Error::Unavailable("gst".into())) } else { Ok(self.0.clone()) }
+    }
+}
+async fn through(portal: Portal, firm: &str) -> (biz_core::kyc::Record, Option<String>, Option<String>) {
+    let k = biz_core::kyc::Kyc::new(db(), Some(Arc::new(portal)));
+    let shop = t("shop");
+    k.start(&shop, "+91", "2026-12-02").unwrap();
+    let gst = k.answer(&shop, "+91", VALID, "2026-12-02").await.unwrap().unwrap();
+    k.answer(&shop, "+91", firm, "2026-12-02").await.unwrap();
+    k.answer(&shop, "+91", "12 Ring Road, Mumbai", "2026-12-02").await.unwrap();
+    let last = k.answer(&shop, "+91", "VRL, Mumbai", "2026-12-02").await.unwrap().unwrap();
+    (k.get(&shop, "+91").unwrap().unwrap(), gst.tell_owner, last.tell_owner)
+}
+#[tokio::test]
+async fn the_gst_portal_result_is_recorded_and_problems_reach_the_owner() {
+    let reg = |status: &str| Registration { legal_name: "ASHA TEXTILES PRIVATE LIMITED".into(), trade_name: "Asha Textiles".into(), status: status.into(), address: "Mumbai".into() };
+    let (r, now, last) = through(Portal(Some(reg("Active")), false), "Asha Textiles").await;
+    assert_eq!((r.check, r.name_mismatch, r.step), (Check::Verified, false, Step::Done));
+    assert!(now.is_none() && last.unwrap().contains("GST verified"));
+    let (r, _, last) = through(Portal(Some(reg("Active")), false), "Ravi Traders").await;
+    assert!(r.name_mismatch && last.unwrap().contains("doesn't match"), "a different firm name is flagged, not blocked");
+    let (r, now, _) = through(Portal(Some(reg("Cancelled")), false), "Asha Textiles").await;
+    assert_eq!(r.check, Check::Failed);
+    assert!(now.unwrap().contains("Cancelled"), "the owner hears at once");
+    let (r, now, _) = through(Portal(None, false), "Asha Textiles").await;
+    assert!(r.check == Check::Failed && now.unwrap().contains("not found"));
+    let (r, now, last) = through(Portal(None, true), "Asha Textiles").await;
+    assert!(r.check == Check::Unchecked && now.is_none() && last.unwrap().contains("couldn't be reached"));
+}
+#[tokio::test]
+async fn buyers_without_gst_can_say_so() {
+    let k = biz_core::kyc::Kyc::new(db(), None);
+    let shop = t("shop");
+    k.start(&shop, "+92", "d").unwrap();
+    let r = k.answer(&shop, "+92", "GST nahi hai", "d").await.unwrap().unwrap();
+    assert!(r.text.contains("firm") && r.tell_owner.unwrap().contains("no GST"));
+    assert_eq!(k.get(&shop, "+92").unwrap().unwrap().check, Check::NoGst);
+    for (who, said) in [("+93", "no GST"), ("+94", "No gst number"), ("+95", "not registered")] {
+        k.start(&shop, who, "d").unwrap();
+        k.answer(&shop, who, said, "d").await.unwrap();
+        assert_eq!(k.get(&shop, who).unwrap().unwrap().check, Check::NoGst, "{said}");
+    }
 }
