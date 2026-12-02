@@ -2,6 +2,7 @@
 pub mod assistant;
 pub mod contract;
 pub mod knowledge;
+pub mod media;
 pub mod search;
 pub mod tenant;
 pub mod work;

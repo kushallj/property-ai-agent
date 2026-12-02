@@ -43,6 +43,13 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
 .pill.passed{background:var(--ok-soft);color:var(--ok)}.pill.rejected,.pill.unknown,.pill.no_source{background:var(--bg);color:var(--muted)}
 .tasks{display:grid;gap:6px}.task{display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .task.done{opacity:.55;text-decoration:line-through}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.ph{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:grid;background:var(--bg)}
+.ph .img{aspect-ratio:1;display:grid;place-items:center;background:var(--card);color:var(--muted);font-size:12px;text-align:center;padding:6px}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph .meta{padding:8px;display:grid;gap:6px;font-size:12.5px}.ph .meta b{font-size:13px}
+.ph .btns{display:flex;gap:4px;flex-wrap:wrap}.ph button{padding:4px 8px;font-size:12px}
+.bubble img{display:block;max-width:220px;border-radius:8px;margin-top:6px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -74,6 +81,14 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
       <p class="muted small" style="margin:0">Upload a CSV with one product per row, e.g. <code>item,price,moq</code>. Columns named cost, margin or supplier are never shown to customers. Uploading again replaces the list.</p>
       <div class="row"><label for="kFile">Price list (CSV)<input id="kFile" type="file" accept=".csv,text/csv"></label><button id="kUpload">Upload</button></div>
       <div id="kMsg"></div>
+    </div>
+
+    <div class="card" id="pCard" hidden>
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Product photos</h2><span class="small muted" id="pCount"></span></div>
+      <p class="muted small" style="margin:0">One photo per product in your price list. Photos are shrunk automatically, turned the right way up, and the location your phone saved in them is removed. When a customer asks "kurti ka photo bhejo", the assistant sends it. Use one as a campaign's header image with "Use in campaign".</p>
+      <div class="photos" id="pList"></div>
+      <div id="pMsg"></div>
+      <input type="file" id="pFile" accept="image/jpeg,image/png,image/webp" hidden>
     </div>
 
     <div class="card" id="tCard" hidden>
@@ -152,9 +167,9 @@ async function loadAll() {
   ME = await api('/me');
   const garments = ME.business_type === 'garments';
   $('#title').textContent = ME.name || 'Business Dashboard';
-  $('#kCard').hidden = $('#tCard').hidden = !garments;
+  $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = !garments;
   $('#chatText').placeholder = garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
-  loadTraces(); if (garments) loadTasks();
+  loadTraces(); if (garments) { loadTasks(); loadPhotos(); }
   const data = await api('/campaigns');
   $('#limits').textContent = `${data.firm || ''} · Daily limit ${data.daily_limit} people · sending ${data.sending_hours}`;
   renderList(data.campaigns);
@@ -243,7 +258,8 @@ $('#chatSend').onclick = async () => {
     if (r.approval_code) tags.push(`Waiting for your approval: code ${r.approval_code}`);
     if (r.needs_human) tags.push('You were alerted to follow up');
     if (r.lead_score && r.lead_score.total != null) tags.push(`Lead score ${r.lead_score.total} (${r.lead_score.band})`);
-    bubble(r.reply || '(no reply)', false, tags.join(' · '));
+    const b = bubble(r.reply || '(no reply)', false, tags.join(' · '));
+    (r.media || []).forEach(m => { const i = document.createElement('img'); i.src = m.url; i.alt = m.caption; b.insertBefore(i, b.querySelector('.tag')); });
   } catch (e) { wait.remove(); bubble(e.message, false, 'Error'); }
   $('#chatSend').disabled = false; loadTraces(); if (ME.business_type === 'garments') loadTasks();
 };
@@ -289,6 +305,42 @@ $('#tList').onclick = async e => { const b = e.target.closest('button[data-done]
 $('#tAdd').onclick = async () => { const title = $('#tTitle').value.trim(); if (!title) return;
   try { await api('/tasks', {method: 'POST', body: JSON.stringify({title, due: $('#tDue').value || null})}); $('#tTitle').value = ''; } catch (e) { alert(e.message); } loadTasks(); };
 $('#tRefresh').onclick = loadTasks;
+
+const kb = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
+let photoFor = null;
+async function loadPhotos() {
+  try {
+    const list = await api('/photos');
+    const done = list.filter(p => p.photo).length;
+    $('#pCount').textContent = list.length ? `${done} of ${list.length} products have a photo` : '';
+    $('#pList').innerHTML = list.length ? list.map(p => `<div class="ph">
+      <div class="img">${p.photo ? `<img src="${esc(p.photo.url)}" alt="${esc(p.product)}" loading="lazy">` : 'No photo yet'}</div>
+      <div class="meta"><b>${esc(p.product)}</b>
+        ${p.photo ? `<span class="muted">${p.photo.width}×${p.photo.height} · ${kb(p.photo.bytes)} (was ${kb(p.photo.original_bytes)})</span>` : ''}
+        <div class="btns"><button data-up="${esc(p.product)}">${p.photo ? 'Replace' : 'Add photo'}</button>
+        ${p.photo ? `<button class="ghost" data-use="${esc(p.photo.url)}">Use in campaign</button><button class="ghost" data-del="${esc(p.product)}">Remove</button>` : ''}</div>
+      </div></div>`).join('') : '<p class="muted">Upload your price list first. Each product in it gets a place for a photo here.</p>';
+  } catch (e) { $('#pList').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+}
+$('#pList').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.up) { photoFor = b.dataset.up; $('#pFile').value = ''; $('#pFile').click(); }
+  if (b.dataset.use) { $('#cImage').value = b.dataset.use; $('#cImage').scrollIntoView({block: 'center'}); $('#pMsg').innerHTML = '<div class="msg ok">Photo set as the header image of your next campaign. The template must have an image header.</div>'; }
+  if (b.dataset.del && confirm(`Remove the photo of ${b.dataset.del}?`)) {
+    try { await api(`/photos/${encodeURIComponent(b.dataset.del)}`, {method: 'DELETE'}); } catch (err) { alert(err.message); } loadPhotos();
+  }
+};
+$('#pFile').onchange = async () => {
+  const f = $('#pFile').files[0]; if (!f || !photoFor) return;
+  $('#pMsg').innerHTML = `<div class="msg">Uploading and shrinking the photo of ${esc(photoFor)}…</div>`;
+  try {
+    const r = await fetch(`/photos/${encodeURIComponent(photoFor)}`, {method: 'POST', body: f, headers: {'X-API-Key': KEY, 'Content-Type': f.type || 'application/octet-stream'}});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || ('Error ' + r.status));
+    $('#pMsg').innerHTML = `<div class="msg ok">${esc(d.product)}: ${kb(d.original_bytes)} shrunk to ${kb(d.bytes)}.</div>`;
+  } catch (e) { $('#pMsg').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+  loadPhotos();
+};
 $('#optAdd').onclick = async () => { try { await api('/opt-outs', {method: 'POST', body: JSON.stringify({phone: $('#optPhone').value})}); $('#optPhone').value = ''; loadAll(); } catch (e) { alert(e.message); } };
 setInterval(() => { if (!$('#app').hidden) api('/campaigns').then(d => renderList(d.campaigns)).catch(() => {}); }, 10000);
 if (KEY) $('#connect').click();

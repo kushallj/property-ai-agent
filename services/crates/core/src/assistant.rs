@@ -4,6 +4,7 @@ use crate::{
     Error, Result,
     contract::{self, Claims},
     knowledge::Answerable,
+    media::Photo,
     search::tokens,
     tenant::Tenant,
     work::{NewTask, Plan, Status, Task},
@@ -24,6 +25,8 @@ pub trait Llm: Send + Sync {
 #[async_trait]
 pub trait KnowledgePort: Send + Sync {
     async fn search(&self, t: &Tenant, query: &str) -> Result<Answerable>;
+    /// Photos of the products a question is about. The service chooses them, never a model.
+    async fn photos(&self, t: &Tenant, query: &str) -> Result<Vec<Photo>>;
 }
 #[async_trait]
 pub trait WorkPort: Send + Sync {
@@ -69,6 +72,10 @@ pub struct Pack {
     /// Put before the business's own rows when a model's wording can't be trusted.
     pub own_words: String,
     pub claims: Claims,
+    #[serde(default)]
+    pub photo_words: Vec<String>,
+    #[serde(default)]
+    pub photo_reply: String,
 }
 pub struct Ports {
     pub llm: Arc<dyn Llm>,
@@ -113,6 +120,14 @@ pub struct Reply {
     /// For the audit record only. Never shown to a customer.
     #[serde(default)]
     pub trace: Trace,
+    /// Photos to send after the text, from the shop's own catalogue.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Media>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Media {
+    pub url: String,
+    pub caption: String,
 }
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Trace {
@@ -217,7 +232,11 @@ impl Assistant {
         text: &str,
         message_id: &str,
     ) -> Result<Reply> {
-        let reply = match self.answer(t, text).await {
+        let reply = match self.photo_reply(t, text).await {
+            Some(r) => Ok(r),
+            None => self.answer(t, text).await,
+        };
+        let reply = match reply {
             Err(Error::Unavailable(x)) => self.unsure("unavailable", &x),
             other => other?,
         };
@@ -240,10 +259,27 @@ impl Assistant {
 
     fn reply(&self, text: String, outcome: &str, why: &str, sources: &[String]) -> Reply {
         let trace = Trace { contract: self.contract.clone(), outcome: outcome.into(), why: why.chars().take(120).collect(), sources: sources.to_vec() };
-        Reply { text, needs_human: !matches!(outcome, "passed" | "command"), trace }
+        Reply { text, needs_human: !matches!(outcome, "passed" | "command" | "photo"), trace, media: vec![] }
     }
     fn unsure(&self, outcome: &str, why: &str) -> Reply {
         self.reply(self.pack.fallback.clone(), outcome, why, &[])
+    }
+
+    /// "Kurti ka photo bhejo": the photo comes from the catalogue, not from a model.
+    /// None means this isn't a photo request (or photos are unavailable), so answer in words.
+    async fn photo_reply(&self, t: &Tenant, text: &str) -> Option<Reply> {
+        let words = tokens(text);
+        if !self.pack.photo_words.iter().any(|w| words.contains(w)) {
+            return None;
+        }
+        let photos = self.p.knowledge.photos(t, text).await.ok()?;
+        if photos.is_empty() {
+            return Some(self.unsure("no_photo", ""));
+        }
+        let sources: Vec<String> = photos.iter().map(|p| p.product.clone()).collect();
+        let mut r = self.reply(self.pack.photo_reply.clone(), "photo", "", &sources);
+        r.media = photos.into_iter().map(|p| Media { url: p.url, caption: p.product }).collect();
+        Some(r)
     }
 
     async fn answer(&self, t: &Tenant, question: &str) -> Result<Reply> {

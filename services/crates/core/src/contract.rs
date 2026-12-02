@@ -135,12 +135,34 @@ fn sentences(text: &str) -> Vec<String> {
 
 /// The business's own rows for the products asked about, word for word. Nothing here comes from a model.
 pub fn own_words(question: &str, hits: &[Hit]) -> Option<String> {
+    let rows: Vec<String> = best_rows(question, hits).iter().take(3).map(|h| format!("• {}", h.text.replace("; ", ", "))).collect();
+    (!rows.is_empty()).then(|| rows.join("\n"))
+}
+
+/// The products a question is about, best match first, from the shop's own rows.
+pub fn asked_products(question: &str, hits: &[Hit]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for name in best_rows(question, hits).iter().filter_map(|h| product_name(h)) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The product named by a catalogue row, in the shop's own spelling.
+pub fn product_name(h: &Hit) -> Option<String> {
+    let (first, _) = h.text.split_once(';')?;
+    let name = first.split_once(':')?.1.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn best_rows<'a>(question: &str, hits: &'a [Hit]) -> Vec<&'a Hit> {
     let asked = tokens(question);
-    let score = |h: &&Hit| {
+    let score = |h: &Hit| {
         let name = tokens(&product(h).unwrap_or_default());
         name.iter().filter(|w| asked.iter().any(|a| a.strip_suffix('s').unwrap_or(a) == w.strip_suffix('s').unwrap_or(w))).count()
     };
-    let best = hits.iter().map(|h| score(&h)).max().filter(|n| *n > 0)?;
-    let rows: Vec<String> = hits.iter().filter(|h| score(h) == best).take(3).map(|h| format!("• {}", h.text.replace("; ", ", "))).collect();
-    Some(rows.join("\n"))
+    let Some(best) = hits.iter().map(score).max().filter(|n| *n > 0) else { return vec![] };
+    hits.iter().filter(|h| score(h) == best).collect()
 }
