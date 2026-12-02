@@ -210,7 +210,7 @@ impl Knowledge {
         for c in &self.index(t)?.chunks {
             let hit = Hit { doc_id: c.doc_id.clone(), title: c.title.clone(), text: c.text.clone() };
             if let Some(name) = crate::contract::product_name(&hit)
-                && !out.iter().any(|o| o.eq_ignore_ascii_case(&name))
+                && !out.iter().any(|o| o.to_lowercase() == name.to_lowercase())
             {
                 out.push(name);
             }

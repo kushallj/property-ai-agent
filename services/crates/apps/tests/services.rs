@@ -808,3 +808,68 @@ async fn r2_requests_are_signed_and_say_their_content() {
     assert_eq!(get("x-amz-content-sha256"), "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81");
     assert_eq!(seen[1].0, "DELETE");
 }
+
+// ---------- found by CodeRabbit on the photo pull request ----------
+#[test]
+fn product_ids_never_collide_and_are_always_safe_file_names() {
+    use biz_core::media::slug;
+    assert_ne!(slug("Kurti A+B"), slug("Kurti A-B"));
+    assert_ne!(slug("कुर्ती"), slug("कुर्ता"));
+    assert_eq!(slug("Cotton  Kurti"), slug("cotton kurti"), "case and spacing don't make a new product");
+    for name in ["कुर्ती", "café crème", "Kurti A+B", &"very long product name ".repeat(10), "!!!"] {
+        let id = slug(name);
+        assert!(!id.is_empty() && id.len() <= 60 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{name}: {id}");
+    }
+    assert_eq!(slug("  "), "");
+}
+#[test]
+fn panoramas_under_the_pixel_limit_are_accepted() {
+    let s = shrink(&picture(13_000, 1_000, image::ImageFormat::Png)).unwrap();
+    assert_eq!((s.width, s.height), (1280, 98));
+}
+#[test]
+fn the_same_product_spelled_twice_gives_one_photo() {
+    let h = |t: &str| Hit { doc_id: "d".into(), title: "List".into(), text: t.into() };
+    let rows = [h("item: Kurti; price: 450"), h("item: kurti; price: 470")];
+    assert_eq!(biz_core::contract::asked_products("kurti photo", &rows), ["Kurti"]);
+}
+#[tokio::test]
+async fn a_row_with_only_a_product_still_counts_as_a_product() {
+    let k = Knowledge::new(db(), None, None);
+    k.put_csv(&t("a"), "c", "List", "item,price\nKurti,\nLinen shirt,620\n").await.unwrap();
+    assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"]);
+    k.put_text(&t("a"), "note", "Policy", "Delivery: dispatch in 4 days after payment.
+Note: freight extra").await.unwrap();
+    assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"], "sentences in pasted notes are not products");
+}
+#[tokio::test]
+async fn photos_kept_on_disk_still_load_after_switching_to_r2() {
+    use biz_adapters::blobs::{Disk, Moved};
+    use biz_core::media::Blobs;
+    let dir = |n: &str| std::env::temp_dir().join(format!("biz-moved-{n}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let (old_dir, new_dir) = (dir("old"), dir("new"));
+    let before = Disk::new(old_dir.to_str().unwrap(), "https://app");
+    before.put("shop/kurti-1.jpg", b"old photo".to_vec(), "image/jpeg").await.unwrap();
+    // "R2" stands in as a second folder: what matters is which store is asked
+    let after = Moved { new: Disk::new(new_dir.to_str().unwrap(), "https://pub.r2.dev"), old: Disk::new(old_dir.to_str().unwrap(), "https://app") };
+    assert_eq!(after.get("shop/kurti-1.jpg").await.unwrap().as_deref(), Some(&b"old photo"[..]));
+    after.put("shop/shirt-2.jpg", b"new photo".to_vec(), "image/jpeg").await.unwrap();
+    assert_eq!(after.url("shop/shirt-2.jpg"), "https://pub.r2.dev/media/shop/shirt-2.jpg");
+    assert!(!old_dir.join("shop/shirt-2.jpg").exists(), "new photos go to the new store");
+    after.delete("shop/kurti-1.jpg").await.unwrap();
+    assert!(after.get("shop/kurti-1.jpg").await.unwrap().is_none(), "replacing an old photo still removes its file");
+}
+#[tokio::test]
+async fn hindi_product_names_get_photos_and_show_still_asks_for_words() {
+    let s = stack().await;
+    let r = s.post(format!("{}/v1/shop/docs", s.know), json!({"id": "cat", "title": "Price list", "csv": "item,price\nकुर्ती,450\n"})).await;
+    assert!(r.status().is_success());
+    let up = reqwest::Client::new().post(format!("{}/v1/shop/photos/{}", s.know, "%E0%A4%95%E0%A5%81%E0%A4%B0%E0%A5%8D%E0%A4%A4%E0%A5%80"))
+        .bearer_auth(TOKEN).body(picture(400, 300, image::ImageFormat::Jpeg)).send().await.unwrap();
+    assert_eq!(up.status(), 200, "{}", up.text().await.unwrap());
+    let photo = s.ask("कुर्ती फोटो", "IGNORED").await;
+    assert_eq!(photo.media.len(), 1, "{photo:?}");
+    let before = s.w.asked.load(Ordering::SeqCst);
+    let rate = s.ask("कुर्ती का रेट दिखाओ", "कुर्ती ₹450 की है।").await;
+    assert!(rate.media.is_empty() && s.w.asked.load(Ordering::SeqCst) == before + 1, "\"show\" alone means show the price, not a photo");
+}

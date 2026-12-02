@@ -63,8 +63,7 @@ pub fn shrink(input: &[u8]) -> Result<Shrunk> {
         _ => return Err(bad("Please send a JPEG, PNG or WebP photo.")),
     }
     let mut limits = Limits::default();
-    limits.max_image_width = Some(12_000);
-    limits.max_image_height = Some(12_000);
+    // No limit per side: a 13000 x 1000 panorama is fine. The pixel count below is what costs memory.
     limits.max_alloc = Some(MAX_PIXELS * 4 + 16_000_000);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| bad("That photo is damaged or too large."))?;
@@ -105,20 +104,39 @@ fn flatten(img: DynamicImage) -> image::RgbImage {
     })
 }
 
+/// One product's id, used for its record and its file name: readable ASCII words plus a digest of the whole
+/// name. Case and spacing don't change it, but "Kurti A+B" and "Kurti A-B" or "कुर्ती" and "कुर्ता" get different ids.
 pub fn slug(product: &str) -> String {
-    tokens(product).join("-").chars().take(80).collect()
+    let canonical = product.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if canonical.is_empty() {
+        return String::new();
+    }
+    let words: String = tokens(&canonical)
+        .iter()
+        .map(|w| w.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(48)
+        .collect();
+    let digest: String = Sha256::digest(canonical.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("{}-{digest}", if words.is_empty() { "p" } else { words.trim_end_matches('-') })
 }
 
 pub struct Photos {
     store: Arc<dyn Store>,
     blobs: Arc<dyn Blobs>,
     /// One photo is decoded at a time, so ten uploads at once can't run the server out of memory.
-    gate: tokio::sync::Semaphore,
+    gate: Arc<tokio::sync::Semaphore>,
+    /// Held from reading a product's record to deleting its old file, so two replacements can't
+    /// delete the file the other one just stored.
+    writing: tokio::sync::Mutex<()>,
 }
 
 impl Photos {
     pub fn new(store: Arc<dyn Store>, blobs: Arc<dyn Blobs>) -> Self {
-        Self { store, blobs, gate: tokio::sync::Semaphore::new(1) }
+        Self { store, blobs, gate: Arc::new(tokio::sync::Semaphore::new(1)), writing: Default::default() }
     }
 
     /// Replace the photo of one product.
@@ -127,17 +145,23 @@ impl Photos {
         if id.is_empty() {
             return Err(Error::Invalid("Say which product the photo is for.".into()));
         }
+        let shrunk = {
+            // The permit travels with the decode, so a cancelled upload can't free it while decoding goes on.
+            let permit = self.gate.clone().acquire_owned().await.map_err(|_| Error::Unavailable("photos".into()))?;
+            let bytes = upload.to_vec();
+            tokio::task::spawn_blocking(move || {
+                let out = shrink(&bytes);
+                drop(permit);
+                out
+            })
+            .await
+            .map_err(|_| Error::Unavailable("photos".into()))??
+        };
+        let _one_writer = self.writing.lock().await;
         let old = self.get(t, product)?;
         if old.is_none() && self.store.scan(&t.key("photo", ""))?.len() >= MAX_PHOTOS {
             return Err(Error::Invalid(format!("A business can keep up to {MAX_PHOTOS} photos.")));
         }
-        let shrunk = {
-            let _one = self.gate.acquire().await.map_err(|_| Error::Unavailable("photos".into()))?;
-            let bytes = upload.to_vec();
-            tokio::task::spawn_blocking(move || shrink(&bytes))
-                .await
-                .map_err(|_| Error::Unavailable("photos".into()))??
-        };
         // Named by content: a new photo gets a new address, so no phone shows a stale cached copy.
         let hash: String = Sha256::digest(&shrunk.jpeg).iter().take(10).map(|b| format!("{b:02x}")).collect();
         let key = format!("{}/{id}-{hash}.jpg", t.as_str());
@@ -175,6 +199,7 @@ impl Photos {
     }
 
     pub async fn delete(&self, t: &Tenant, product: &str) -> Result<()> {
+        let _one_writer = self.writing.lock().await;
         let photo = self.get(t, product)?.ok_or_else(|| Error::NotFound(product.into()))?;
         self.store.write(&[(t.key("photo", &slug(product)), None)])?;
         let _ = self.blobs.delete(&photo.key).await;

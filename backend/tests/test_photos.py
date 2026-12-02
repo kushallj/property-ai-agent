@@ -85,3 +85,45 @@ def test_the_photo_store_gets_its_address_and_only_its_own_keys():
 def test_the_dashboard_has_the_photo_section():
     page = TestClient(server.app).get("/admin").text
     assert "Product photos" in page and "Use in campaign" in page
+
+
+def test_a_photo_whatsapp_refuses_is_handed_to_the_broker(monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setattr(server.services, "turn", lambda *a: {"text": "Here is what it looks like:", "needs_human": False,
+        "media": [{"url": "https://x/a.jpg", "caption": "Cotton kurti"}], "trace": {}})
+    monkeypatch.setattr(server, "send_whatsapp_image", lambda *a: False)
+    monkeypatch.setattr(server, "send_whatsapp", lambda *a: True)
+    told = []
+    monkeypatch.setattr(server, "notify_broker", lambda text, t: told.append(text))
+    ready = replace(server.tenancy.get("default"), business_type="garments", whatsapp_phone_number_id="1", whatsapp_token="x")
+    server.handle_customer(ready, "default:c", "kurti photo", {"phone": "+919800000000"}, "919800000000", "m1")
+    assert len(told) == 1 and "Cotton kurti" in told[0] and "+919800000000" in told[0]
+    told.clear()  # without a WhatsApp number nothing was really sent, so there is nothing to report
+    server.handle_customer(replace(ready, whatsapp_phone_number_id=None, whatsapp_token=None), "default:c", "kurti photo", {}, "91", "m2")
+    assert told == [] or "WhatsApp" not in told[0]
+
+
+def test_the_longest_photo_name_is_served(client, monkeypatch):
+    class R:
+        status_code, content = 200, b"jpeg"
+    monkeypatch.setattr(server.httpx, "get", lambda *a, **k: R())
+    # the case CodeRabbit found: an 80-character name, a hyphen and a 20-character hash
+    longest = "a" * 80 + "-" + "1" * 20 + ".jpg"
+    assert client.get(f"/media/asha/{longest}").status_code == 200
+
+
+def test_shrinking_a_photo_does_not_hold_up_other_requests(client, monkeypatch):
+    """The upload runs in a worker thread. Called on the event loop it would stall WhatsApp webhooks."""
+    import asyncio
+    where = []
+
+    def call(*a, **k):
+        try:
+            asyncio.get_running_loop()
+            where.append("event loop")
+        except RuntimeError:
+            where.append("worker thread")
+        return {"ok": True}
+    monkeypatch.setattr(server.services, "call", call)
+    assert client.post("/photos/Kurti", content=b"jpeg", headers=H).status_code == 200
+    assert where == ["worker thread"]

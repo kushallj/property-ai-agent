@@ -143,8 +143,8 @@ pub fn own_words(question: &str, hits: &[Hit]) -> Option<String> {
 pub fn asked_products(question: &str, hits: &[Hit]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for name in best_rows(question, hits).iter().filter_map(|h| product_name(h)) {
-        if !out.contains(&name) {
-            out.push(name);
+        if !out.iter().any(|o| o.to_lowercase() == name.to_lowercase()) {
+            out.push(name); // the first spelling in the catalogue wins
         }
     }
     out
@@ -152,7 +152,13 @@ pub fn asked_products(question: &str, hits: &[Hit]) -> Vec<String> {
 
 /// The product named by a catalogue row, in the shop's own spelling.
 pub fn product_name(h: &Hit) -> Option<String> {
-    let (first, _) = h.text.split_once(';')?;
+    let first = match h.text.split_once(';') {
+        Some((first, _)) => first,
+        // A row whose other cells were empty ("item: Kurti"), but not text from a pasted note such as
+        // "Delivery: dispatch in 4 days after payment." (notes have sentences or several lines).
+        None if !h.text.contains(['.', '!', '?', '\n']) && h.text.chars().count() <= 100 => h.text.as_str(),
+        None => return None,
+    };
     let name = first.split_once(':')?.1.trim();
     (!name.is_empty()).then(|| name.to_string())
 }

@@ -137,6 +137,31 @@ impl Blobs for R2 {
     }
 }
 
+/// New photos go to `new`; files kept before the switch are still served, and deleted, from `old`.
+pub struct Moved<N, O> {
+    pub new: N,
+    pub old: O,
+}
+#[async_trait]
+impl<N: Blobs, O: Blobs> Blobs for Moved<N, O> {
+    async fn put(&self, key: &str, bytes: Vec<u8>, content_type: &str) -> Result<()> {
+        self.new.put(key, bytes, content_type).await
+    }
+    async fn delete(&self, key: &str) -> Result<()> {
+        self.old.delete(key).await?;
+        self.new.delete(key).await
+    }
+    fn url(&self, key: &str) -> String {
+        self.new.url(key)
+    }
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        match self.new.get(key).await? {
+            Some(b) => Ok(Some(b)),
+            None => self.old.get(key).await,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

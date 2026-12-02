@@ -13,6 +13,7 @@ Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /ap
 /opt-outs, /listings, /routines, /me.  Platform endpoints: /platform/tenants...
 Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
 """
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -173,8 +174,11 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                    "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
         if reply_to:
             send_whatsapp(reply_to, r["text"], t)
-            for m in r.get("media") or []:
-                send_whatsapp_image(reply_to, m["url"], m.get("caption", ""), t)
+            failed = [m.get("caption") or m["url"] for m in r.get("media") or []
+                      if not send_whatsapp_image(reply_to, m["url"], m.get("caption", ""), t) and t.whatsapp_ready()]
+            if failed:
+                notify_broker(f"A customer asked for a photo but WhatsApp didn't deliver it ({', '.join(failed)}). "
+                              f"Please send it yourself: {lead.get('name') or ''} {lead.get('phone') or ''}", t)
         if r["needs_human"]:
             notify_broker(f"New enquiry needs you: {lead.get('name') or ''} {lead.get('phone') or ''}\n{text[:300]}", t)
         return {"reply": r["text"], "approval_code": None, "lead_score": {}, "approval_summary": None,
@@ -505,8 +509,9 @@ async def upload_photo(product: str, request: Request, t: Tenant = Depends(curre
             raise HTTPException(413, "Please send a photo under 15 MB.")
     if not body:
         raise HTTPException(400, "Choose a photo first.")
-    return services.call("knowledge", "POST", f"/v1/{t.id}/photos/{quote(product, safe='')}",
-                         (bytes(body), request.headers.get("content-type") or "application/octet-stream"), timeout=120)
+    # Shrinking can take seconds; done in a thread so WhatsApp messages keep being answered meanwhile.
+    return await asyncio.to_thread(services.call, "knowledge", "POST", f"/v1/{t.id}/photos/{quote(product, safe='')}",
+                                   (bytes(body), request.headers.get("content-type") or "application/octet-stream"), timeout=120)
 
 
 @protected.delete("/photos/{product}")
@@ -518,7 +523,7 @@ def delete_photo(product: str, t: Tenant = Depends(current_tenant)):
 def media(tenant_id: str, name: str):
     """Product photos kept on this server's disk. Public on purpose: WhatsApp downloads them from here.
     Names carry a random-looking hash, so nobody can list or guess them."""
-    if not re.fullmatch(r"[a-z0-9-]{1,40}", tenant_id) or not re.fullmatch(r"[a-z0-9-]{1,100}\.jpg", name):
+    if not re.fullmatch(r"[a-z0-9-]{1,40}", tenant_id) or not re.fullmatch(r"[a-z0-9-]{1,120}\.jpg", name):
         raise HTTPException(404)
     if not services.enabled():
         raise HTTPException(404)
