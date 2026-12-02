@@ -72,4 +72,4 @@ services:
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CORS_ORIGINS
-        value: https://property-demo-rho.vercel.app   # sites whose pages may call this API (comma-separated)
+        value: https://property-demo-rho.vercel.app,https://garments-demo-one.vercel.app   # demo pages that may call this API (comma-separated)
