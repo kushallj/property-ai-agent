@@ -32,3 +32,12 @@ Click **Connect live backend** in the header, keep the URL (`https://property-ai
 
 Live mode works on the Vercel copy only; the claude.ai preview can't call outside servers. The backend must list the
 page's address in `CORS_ORIGINS`.
+
+## Garments demo (`garments.html`)
+
+The same idea for garment and fabric shops: customer WhatsApp chat, what was checked against the price list, and the
+owner's phone. Tabs for the catalogue with a photo per product, a season campaign to old buyers, today's plan and
+reply checks. Prices, shops and counts are samples. Photos added in sample mode are shrunk in the browser only.
+
+**Connect live server** needs a garments shop's API key (not the platform key) and a server with the garments
+services switched on. The server must allow this page's address in `CORS_ORIGINS`.
