@@ -66,7 +66,17 @@ fn wrong(part: &str, name: Option<&str>, hits: &[Hit], claims: &Claims) -> Optio
         (Some(n), Some(p)) => n == p,
         _ => true, // policies and free text apply to every product
     };
-    let sources: Vec<&Hit> = hits.iter().filter(about).collect();
+    // A word only some products have ("cotton") rules out the others, even when no full name was said.
+    let said = tokens(part);
+    let products: Vec<Vec<String>> = hits.iter().filter_map(product).map(|p| tokens(&p)).collect();
+    let fits = |h: &&Hit| match product(h) {
+        None => true,
+        Some(p) => {
+            let mine = tokens(&p);
+            !said.iter().any(|w| !mine.contains(w) && products.iter().any(|o| o.contains(w)))
+        }
+    };
+    let sources: Vec<&Hit> = hits.iter().filter(about).filter(fits).collect();
     let used = numbers(part);
     let covers = |h: &&Hit| {
         let known = numbers(&format!("{} {}", h.title, h.text));

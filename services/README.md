@@ -18,7 +18,9 @@ Telegram ───────────────────────�
 ## Rules the code enforces (a model can't override them)
 
 - Every number must belong to the product it is said about, and claims such as "discount" or "in stock" must be in the source.
-  Otherwise the customer gets the shop's own rows instead.
+  Otherwise the customer gets the shop's own rows instead. The product is known from its full name, from the one product
+  asked about, or from a word only some products have ("linen"). When none of these says which product, as in "It costs
+  ₹450" after a question about several, the number only has to belong to one of the products found.
 - Price list (CSV) columns named cost, margin, supplier and similar are never indexed. Pasted text is not filtered.
 - With no matching document the model isn't called. An enquiry becomes a task instead.
 - A model can't start a campaign. The owner types or says a one-time code, from the same chat, within 5 minutes,
