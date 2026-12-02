@@ -5,6 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State},
     http::HeaderMap,
     routing::{delete, get, post},
+    response::IntoResponse,
 };
 use biz_adapters::{
     http::{Fail, secured},
@@ -15,6 +16,7 @@ use biz_core::{
     Error,
     assistant::{Assistant, Clock, Reply},
     knowledge::{Answerable, Knowledge},
+    media::{MAX_UPLOAD, Photo, Photos},
     tenant::Tenant,
     work::*,
 };
@@ -24,7 +26,12 @@ use std::sync::Arc;
 
 type Out<T> = Result<Json<T>, Fail>;
 
-type K = State<Arc<Knowledge>>;
+#[derive(Clone)]
+pub struct Shelf {
+    pub knowledge: Arc<Knowledge>,
+    pub photos: Arc<Photos>,
+}
+type K = State<Shelf>;
 #[derive(Deserialize)]
 struct Doc {
     id: String,
@@ -37,19 +44,59 @@ struct Query {
     query: String,
     limit: Option<usize>,
 }
-pub fn knowledge(k: Arc<Knowledge>, token: String) -> Router {
+pub fn knowledge(shelf: Shelf, token: String) -> Router {
     let routes = Router::new()
         .route("/v1/{t}/docs", post(put_doc))
         .route("/v1/{t}/docs/{id}", delete(drop_doc))
-        .route("/v1/{t}/search", post(search));
+        .route("/v1/{t}/search", post(search))
+        .route("/v1/{t}/photos", get(list_photos))
+        .route("/v1/{t}/photos/find", post(find_photos))
+        .route("/v1/{t}/photos/{product}", post(put_photo).delete(drop_photo))
+        .route("/v1/media/{t}/{name}", get(media));
     secured(
         routes
-            .layer(DefaultBodyLimit::max(10_000_000))
-            .with_state(k),
+            .layer(DefaultBodyLimit::max(MAX_UPLOAD + 1_000_000))
+            .with_state(shelf),
         token,
     )
 }
-async fn put_doc(State(k): K, Path(t): Path<String>, Json(d): Json<Doc>) -> Out<Value> {
+#[derive(serde::Serialize)]
+struct Product {
+    product: String,
+    photo: Option<Photo>,
+}
+/// Every product in the price list, with its photo if it has one, plus photos of products no longer listed.
+async fn list_photos(State(s): K, Path(t): Path<String>) -> Out<Vec<Product>> {
+    let t = Tenant::parse(&t)?;
+    let mut photos = s.photos.list(&t)?;
+    let mut out = vec![];
+    for name in s.knowledge.products(&t)? {
+        let slug = biz_core::media::slug(&name);
+        let photo = photos.iter().position(|p| biz_core::media::slug(&p.product) == slug).map(|i| photos.remove(i));
+        out.push(Product { product: name, photo });
+    }
+    out.extend(photos.into_iter().map(|p| Product { product: p.product.clone(), photo: Some(p) }));
+    Ok(Json(out))
+}
+async fn find_photos(State(s): K, Path(t): Path<String>, Json(q): Json<Query>) -> Out<Vec<Photo>> {
+    let t = Tenant::parse(&t)?;
+    let hits = s.knowledge.search(&t, &q.query, 10).await?.hits;
+    Ok(Json(s.photos.for_question(&t, &q.query, &hits)?))
+}
+async fn put_photo(State(s): K, Path((t, product)): Path<(String, String)>, body: Bytes) -> Out<Photo> {
+    Ok(Json(s.photos.put(&Tenant::parse(&t)?, &product, &body).await?))
+}
+async fn drop_photo(State(s): K, Path((t, product)): Path<(String, String)>) -> Out<Value> {
+    s.photos.delete(&Tenant::parse(&t)?, &product).await?;
+    Ok(Json(json!({"deleted": product})))
+}
+/// Only for photos kept on this server's disk. The tenant in the path must own the file.
+async fn media(State(s): K, Path((t, name)): Path<(String, String)>) -> Result<axum::response::Response, Fail> {
+    let t = Tenant::parse(&t)?;
+    let bytes = s.photos.bytes(&format!("{}/{name}", t.as_str())).await?.ok_or(Error::NotFound(name))?;
+    Ok(([("content-type", "image/jpeg"), ("cache-control", "public, max-age=31536000, immutable")], bytes).into_response())
+}
+async fn put_doc(State(Shelf { knowledge: k, .. }): K, Path(t): Path<String>, Json(d): Json<Doc>) -> Out<Value> {
     let t = Tenant::parse(&t)?;
     let (n, degraded) = match (d.text, d.csv) {
         (Some(x), None) => k.put_text(&t, &d.id, &d.title, &x).await?,
@@ -58,11 +105,11 @@ async fn put_doc(State(k): K, Path(t): Path<String>, Json(d): Json<Doc>) -> Out<
     };
     Ok(Json(json!({"entries": n, "degraded": degraded})))
 }
-async fn drop_doc(State(k): K, Path((t, id)): Path<(String, String)>) -> Out<Value> {
+async fn drop_doc(State(Shelf { knowledge: k, .. }): K, Path((t, id)): Path<(String, String)>) -> Out<Value> {
     k.delete(&Tenant::parse(&t)?, &id).await?;
     Ok(Json(json!({"deleted": id})))
 }
-async fn search(State(k): K, Path(t): Path<String>, Json(q): Json<Query>) -> Out<Answerable> {
+async fn search(State(Shelf { knowledge: k, .. }): K, Path(t): Path<String>, Json(q): Json<Query>) -> Out<Answerable> {
     Ok(Json(
         k.search(&Tenant::parse(&t)?, &q.query, q.limit.unwrap_or(6).min(20))
             .await?,

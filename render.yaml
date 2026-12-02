@@ -58,6 +58,17 @@ services:
         sync: false
       - key: SVC_STT_KEY
         sync: false
+      # Product photos. Without these they are kept on the disk above, which holds about 8 shops' worth.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false              # the bucket's public address, e.g. https://pub-xxxx.r2.dev
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CORS_ORIGINS

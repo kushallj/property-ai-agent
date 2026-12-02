@@ -13,6 +13,7 @@ Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /ap
 /opt-outs, /listings, /routines, /me.  Platform endpoints: /platform/tenants...
 Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
 """
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Literal, Optional
 from urllib.parse import quote
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,7 +41,7 @@ from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
 from src.util import db, memory
-from src.util.notify import list_templates, notify_broker, send_whatsapp
+from src.util.notify import list_templates, notify_broker, send_whatsapp, send_whatsapp_image
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -172,10 +174,15 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                    "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
         if reply_to:
             send_whatsapp(reply_to, r["text"], t)
+            failed = [m.get("caption") or m["url"] for m in r.get("media") or []
+                      if not send_whatsapp_image(reply_to, m["url"], m.get("caption", ""), t) and t.whatsapp_ready()]
+            if failed:
+                notify_broker(f"A customer asked for a photo but WhatsApp didn't deliver it ({', '.join(failed)}). "
+                              f"Please send it yourself: {lead.get('name') or ''} {lead.get('phone') or ''}", t)
         if r["needs_human"]:
             notify_broker(f"New enquiry needs you: {lead.get('name') or ''} {lead.get('phone') or ''}\n{text[:300]}", t)
         return {"reply": r["text"], "approval_code": None, "lead_score": {}, "approval_summary": None,
-                "criteria": {}, "lead": lead, "matches": [], "needs_human": r["needs_human"]}
+                "criteria": {}, "lead": lead, "matches": [], "needs_human": r["needs_human"], "media": r.get("media") or []}
     with _locks[thread_id]:
         result = run_turn(graph(), thread_id, text, lead, tenant=t.id)
         db.add_usage(t.id, "ai_turns")
@@ -481,6 +488,53 @@ def add_knowledge(body: DocIn, t: Tenant = Depends(current_tenant)):
 @protected.delete("/knowledge/{doc_id}")
 def delete_knowledge(doc_id: str, t: Tenant = Depends(current_tenant)):
     return services.call("knowledge", "DELETE", f"/v1/{t.id}/docs/{quote(doc_id, safe='')}")
+
+
+MAX_PHOTO = 15_000_000
+
+
+@protected.get("/photos")
+def list_photos(t: Tenant = Depends(current_tenant)):
+    """Every product in the price list, with its photo if it has one."""
+    return services.call("knowledge", "GET", f"/v1/{t.id}/photos")
+
+
+@protected.post("/photos/{product}")
+async def upload_photo(product: str, request: Request, t: Tenant = Depends(current_tenant)):
+    """Send the image file itself as the request body. It is shrunk before it is stored."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_PHOTO:
+            raise HTTPException(413, "Please send a photo under 15 MB.")
+    if not body:
+        raise HTTPException(400, "Choose a photo first.")
+    # Shrinking can take seconds; done in a thread so WhatsApp messages keep being answered meanwhile.
+    return await asyncio.to_thread(services.call, "knowledge", "POST", f"/v1/{t.id}/photos/{quote(product, safe='')}",
+                                   (bytes(body), request.headers.get("content-type") or "application/octet-stream"), timeout=120)
+
+
+@protected.delete("/photos/{product}")
+def delete_photo(product: str, t: Tenant = Depends(current_tenant)):
+    return services.call("knowledge", "DELETE", f"/v1/{t.id}/photos/{quote(product, safe='')}")
+
+
+@app.get("/media/{tenant_id}/{name}", include_in_schema=False)
+def media(tenant_id: str, name: str):
+    """Product photos kept on this server's disk. Public on purpose: WhatsApp downloads them from here.
+    Names carry a random-looking hash, so nobody can list or guess them."""
+    if not re.fullmatch(r"[a-z0-9-]{1,40}", tenant_id) or not re.fullmatch(r"[a-z0-9-]{1,120}\.jpg", name):
+        raise HTTPException(404)
+    if not services.enabled():
+        raise HTTPException(404)
+    base = os.getenv("KNOWLEDGE_URL", services.URLS["knowledge"]).rstrip("/")
+    try:
+        r = httpx.get(f"{base}/v1/media/{tenant_id}/{name}", headers={"Authorization": f"Bearer {os.environ['SERVICE_TOKEN']}"}, timeout=20)
+    except httpx.HTTPError:
+        raise HTTPException(503)
+    if r.status_code != 200:
+        raise HTTPException(404)
+    return Response(r.content, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 @protected.get("/tasks")

@@ -47,6 +47,12 @@ def child_env(name: str, env: dict, token: str) -> dict:
         for part in ("URL", "MODEL", "KEY", "TIMEOUT", "REASONING"):
             if env.get(f"SVC_{prefix}_{part}"):
                 out[f"{prefix}_{part}"] = env[f"SVC_{prefix}_{part}"]
+    if name == "knowledge":
+        # Photos: Cloudflare R2 if configured, else this server's disk, served at PUBLIC_URL/media/...
+        out["PUBLIC_URL"] = (env.get("PUBLIC_URL") or env.get("RENDER_EXTERNAL_URL") or f"http://127.0.0.1:{env.get('PORT') or 8000}").rstrip("/")
+        for k in ("R2_ACCOUNT_ID", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_PUBLIC_URL", "R2_ENDPOINT"):
+            if env.get(k):
+                out[k] = env[k]
     if name == "assistant":
         out["ADMIN_API_KEY"] = env["ADMIN_API_KEY"]
         out["BACKEND_URL"] = f"http://127.0.0.1:{env.get('PORT') or 8000}"
