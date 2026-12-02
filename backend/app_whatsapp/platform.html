@@ -16,7 +16,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
 label{display:grid;gap:4px;font-size:12px;color:var(--muted);flex:1;min-width:170px}
 label.check{display:flex;align-items:center;gap:6px;flex:none;min-width:0;font-size:13px;color:var(--ink)}
-input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
 label.check input{width:auto}
 button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:8px 14px;background:var(--brand);color:#fff;cursor:pointer}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -51,6 +51,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
   </div>
 
   <div id="app" hidden style="display:grid;gap:16px">
+    <div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2>Garments services</h2><span id="svc" class="small"></span></div></div>
     <div class="card">
       <h2>Add a broker</h2>
       <div class="row">
@@ -61,6 +62,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
       <div class="row">
         <label for="fAi">AI replies per month (plan limit)<input id="fAi" type="number" min="0" value="300"></label>
         <label for="fDaily">Campaign messages per day (their WhatsApp limit)<input id="fDaily" type="number" min="0" value="250"></label>
+        <label for="fType" style="max-width:220px">Business<select id="fType"><option value="real_estate">Real estate broker</option><option value="garments">Garments and fabric</option></select></label>
         <label class="check" for="fSample"><input id="fSample" type="checkbox"> Start with sample listings (for a trial)</label>
       </div>
       <details>
@@ -81,7 +83,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
     <div class="card">
       <div class="row" style="justify-content:space-between;align-items:center"><h2>Brokers</h2><button class="ghost small" id="refresh">Refresh</button></div>
       <div class="tablewrap"><table>
-        <thead><tr><th>Broker</th><th>Status</th><th>WhatsApp</th><th>AI replies this month</th><th>Campaign msgs</th><th>Leads</th><th>Listings</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Business</th><th>Status</th><th>WhatsApp</th><th>AI replies this month</th><th>Campaign msgs</th><th>Leads</th><th>Listings</th><th>Actions</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>
       <div id="rowMsg" hidden></div>
@@ -113,14 +115,21 @@ $('#connect').onclick = async () => {
   catch (e) { $('#keyMsg').textContent = e.message; $('#keyMsg').hidden = false; }
 };
 
+async function loadServices() {
+  try { const s = await api('/platform/services');
+    $('#svc').innerHTML = !s.enabled ? '<span class="pill off">off</span> <span class="muted">Set SVC_LLM_URL and SVC_LLM_MODEL in your hosting settings to switch them on.</span>'
+      : Object.entries(s.services).map(([k, v]) => `${esc(k)} <span class="pill ${v === 'up' ? '' : 'paused'}">${esc(v)}</span>`).join(' ');
+  } catch (e) { $('#svc').textContent = e.message; }
+}
 async function load() {
+  loadServices();
   const list = await api('/platform/tenants');
   const active = list.filter(t => t.status === 'active').length;
   const ai = list.reduce((a, t) => a + t.usage_this_month.ai_turns, 0);
   $('#totals').textContent = `${list.length} brokers · ${active} active · ${ai} AI replies this month`;
   $('#rows').innerHTML = list.map(t => {
     const used = t.usage_this_month.ai_turns, lim = t.ai_monthly_limit || 0, pct = lim ? Math.min(100, used / lim * 100) : 0;
-    return `<tr><td><b>${esc(t.name)}</b><div class="muted small">${esc(t.id)}${t.broker_whatsapp ? ' · ' + esc(t.broker_whatsapp) : ''}</div></td>
+    return `<tr><td><b>${esc(t.name)}</b><div class="muted small">${t.business_type === 'garments' ? 'Garments · ' : ''}${esc(t.id)}${t.broker_whatsapp ? ' · ' + esc(t.broker_whatsapp) : ''}</div></td>
       <td><span class="pill ${t.status === 'paused' ? 'paused' : ''}">${esc(t.status)}</span></td>
       <td>${t.whatsapp_connected ? '<span class="pill">connected</span>' : '<span class="pill off">not yet</span>'}</td>
       <td>${used}${lim ? ' / ' + lim : ' (no limit)'}${lim ? `<div class="bar ${pct >= 100 ? 'full' : ''}"><i style="width:${pct}%"></i></div>` : ''}</td>
@@ -138,7 +147,7 @@ $('#create').onclick = async () => {
   const name = $('#fName').value.trim();
   if (!name) { out.innerHTML = '<div class="msg bad">Enter the firm name.</div>'; return; }
   const body = {name, assistant_name: $('#fAssistant').value.trim() || 'Riya', broker_whatsapp: $('#fBroker').value.trim() || null,
-    ai_monthly_limit: +$('#fAi').value || null, daily_limit: +$('#fDaily').value || null, sample_listings: $('#fSample').checked,
+    ai_monthly_limit: +$('#fAi').value || null, daily_limit: +$('#fDaily').value || null, sample_listings: $('#fSample').checked, business_type: $('#fType').value,
     whatsapp_phone_number_id: $('#fPid').value.trim() || null, whatsapp_business_account_id: $('#fWaba').value.trim() || null,
     whatsapp_token: $('#fToken').value.trim() || null, whatsapp_app_secret: $('#fSecret').value.trim() || null};
   try {

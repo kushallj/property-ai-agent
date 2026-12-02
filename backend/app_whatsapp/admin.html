@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>WhatsApp Campaigns</title>
+<title>Business Dashboard</title>
 <style>
 :root{--bg:#f4f6f8;--card:#fff;--ink:#17223a;--muted:#5f6a7c;--line:#e0e5ec;--brand:#0e5e5a;--brand-soft:#e2f1ef;--warn:#b86e0b;--warn-soft:#fcf0dc;--bad:#c23d28;--bad-soft:#fbe6e2;--ok:#1c8556;--ok-soft:#e0f3ea}
 @media (prefers-color-scheme:dark){:root{--bg:#0e131a;--card:#161d26;--ink:#e6ebf2;--muted:#98a3b5;--line:#27313d;--brand:#47b8af;--brand-soft:#173634;--warn:#f0a743;--warn-soft:#3a2b14;--bad:#f0715b;--bad-soft:#3d1f1a;--ok:#4cc48c;--ok-soft:#14322a;color-scheme:dark}}
@@ -33,13 +33,23 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .camp:first-child{border-top:0;padding-top:0}
 .msg{padding:10px 12px;border-radius:8px;background:var(--warn-soft);color:var(--warn);font-size:13px}
 .msg.ok{background:var(--ok-soft);color:var(--ok)}.msg.bad{background:var(--bad-soft);color:var(--bad)}
+.chat{display:grid;gap:8px;max-height:340px;overflow:auto;padding:4px}
+.bubble{max-width:80%;padding:8px 12px;border-radius:12px;white-space:pre-wrap;font-size:13.5px}
+.bubble.me{justify-self:end;background:var(--brand);color:#fff}.bubble.bot{justify-self:start;background:var(--bg);border:1px solid var(--line)}
+.bubble .tag{display:block;margin-top:4px;font-size:11px;opacity:.8}
+table{border-collapse:collapse;width:100%;font-size:13px}th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.tablewrap{overflow-x:auto}
+.pill.replaced,.pill.handed_over,.pill.empty,.pill.blocked{background:var(--warn-soft);color:var(--warn)}.pill.failed,.pill.unavailable{background:var(--bad-soft);color:var(--bad)}
+.pill.passed{background:var(--ok-soft);color:var(--ok)}.pill.rejected,.pill.unknown,.pill.no_source{background:var(--bg);color:var(--muted)}
+.tasks{display:grid;gap:6px}.task{display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.task.done{opacity:.55;text-decoration:line-through}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="row" style="justify-content:space-between;align-items:center">
-    <h1>WhatsApp Campaigns</h1>
+    <h1 id="title">Business Dashboard</h1>
     <span class="muted small" id="limits"></span>
   </div>
 
@@ -52,6 +62,34 @@ button:disabled{opacity:.5;cursor:not-allowed}
   </div>
 
   <div id="app" hidden style="display:grid;gap:16px">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Try your assistant</h2><button class="ghost" id="chatNew">New chat</button></div>
+      <p class="muted small" style="margin:0">Chat as a customer would. Every reply is checked against your own listings or price list before it is sent.</p>
+      <div class="chat" id="chatLog"></div>
+      <div class="row"><label for="chatText">Message<input id="chatText" placeholder="Cotton kurti ka rate kya hai?"></label><button id="chatSend">Send</button></div>
+    </div>
+
+    <div class="card" id="kCard" hidden>
+      <h2>Price list</h2>
+      <p class="muted small" style="margin:0">Upload a CSV with one product per row, e.g. <code>item,price,moq</code>. Columns named cost, margin or supplier are never shown to customers. Uploading again replaces the list.</p>
+      <div class="row"><label for="kFile">Price list (CSV)<input id="kFile" type="file" accept=".csv,text/csv"></label><button id="kUpload">Upload</button></div>
+      <div id="kMsg"></div>
+    </div>
+
+    <div class="card" id="tCard" hidden>
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Today's plan</h2><button class="ghost" id="tRefresh">Refresh</button></div>
+      <p class="muted small" style="margin:0">Customer enquiries the assistant couldn't answer land here, so none are lost. You can also add tasks from WhatsApp or Telegram, e.g. "add task call Ramesh tomorrow".</p>
+      <div class="row"><label for="tTitle">New task<input id="tTitle" placeholder="Call Ramesh about the Surat order"></label><label for="tDue" style="max-width:170px">Due<input id="tDue" type="date"></label><button id="tAdd">Add</button></div>
+      <div id="tList"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Reply checks</h2><button class="ghost" id="rRefresh">Refresh</button></div>
+      <p class="muted small" style="margin:0">What happened to each recent reply. <b>Replaced</b> means the AI said something your data doesn't support, so the customer got your own facts instead. Customer messages are not stored here.</p>
+      <div class="stats" id="rStats"></div>
+      <div class="tablewrap"><table><thead><tr><th>When</th><th>Result</th><th>Why</th><th>Time</th></tr></thead><tbody id="rRows"></tbody></table></div>
+    </div>
+
     <div class="card">
       <h2>New campaign</h2>
       <p class="muted small" style="margin:0">Only send to people who agreed to hear from you on WhatsApp. Messages use a template approved in WhatsApp Manager. Anyone who replies STOP is never messaged again.</p>
@@ -106,7 +144,17 @@ $('#connect').onclick = async () => {
   catch (e) { $('#keyMsg').textContent = e.message; $('#keyMsg').hidden = false; }
 };
 
+const OUTCOME = {passed: 'Sent as written', replaced: 'Replaced with your facts', handed_over: 'Handed to you', empty: 'Handed to you',
+  rejected: 'Wrong booking stopped', failed: 'Error, you were alerted', unknown: 'Not in your data, handed to you', no_source: 'Not in your data, handed to you',
+  blocked: 'Blocked, handed to you', unavailable: 'AI offline, handed to you'};
+let ME = {}, chatId = 'dash-' + Math.random().toString(36).slice(2, 8);
 async function loadAll() {
+  ME = await api('/me');
+  const garments = ME.business_type === 'garments';
+  $('#title').textContent = ME.name || 'Business Dashboard';
+  $('#kCard').hidden = $('#tCard').hidden = !garments;
+  $('#chatText').placeholder = garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
+  loadTraces(); if (garments) loadTasks();
   const data = await api('/campaigns');
   $('#limits').textContent = `${data.firm || ''} · Daily limit ${data.daily_limit} people · sending ${data.sending_hours}`;
   renderList(data.campaigns);
@@ -179,6 +227,68 @@ $('#list').onclick = async e => {
     a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'})); a.download = `campaign-${b.dataset.export}.csv`; a.click(); }
 };
 $('#refresh').onclick = loadAll;
+
+function bubble(text, me, tag) {
+  const d = document.createElement('div'); d.className = 'bubble ' + (me ? 'me' : 'bot');
+  d.textContent = text; if (tag) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = tag; d.appendChild(t); }
+  $('#chatLog').appendChild(d); $('#chatLog').scrollTop = 1e9; return d;
+}
+$('#chatSend').onclick = async () => {
+  const text = $('#chatText').value.trim(); if (!text) return;
+  $('#chatText').value = ''; bubble(text, true); const wait = bubble('…', false); $('#chatSend').disabled = true;
+  try {
+    const r = await api('/chat', {method: 'POST', body: JSON.stringify({thread_id: chatId, message: text, name: 'Dashboard test', phone: '+910000000000'})});
+    wait.remove();
+    const tags = [];
+    if (r.approval_code) tags.push(`Waiting for your approval: code ${r.approval_code}`);
+    if (r.needs_human) tags.push('You were alerted to follow up');
+    if (r.lead_score && r.lead_score.total != null) tags.push(`Lead score ${r.lead_score.total} (${r.lead_score.band})`);
+    bubble(r.reply || '(no reply)', false, tags.join(' · '));
+  } catch (e) { wait.remove(); bubble(e.message, false, 'Error'); }
+  $('#chatSend').disabled = false; loadTraces(); if (ME.business_type === 'garments') loadTasks();
+};
+$('#chatText').onkeydown = e => { if (e.key === 'Enter') $('#chatSend').click(); };
+$('#chatNew').onclick = () => { chatId = 'dash-' + Math.random().toString(36).slice(2, 8); $('#chatLog').innerHTML = ''; };
+
+async function loadTraces() {
+  try {
+    const d = await api('/traces?limit=50');
+    const counts = {};
+    d.turns.forEach(t => (t.steps.length ? t.steps : [{outcome: 'passed'}]).forEach(s => { const k = OUTCOME[s.outcome] || s.outcome; counts[k] = (counts[k] || 0) + 1; }));
+    $('#rStats').innerHTML = [['Replies checked', d.turns.length], ...Object.entries(counts)]
+      .map(([k, v]) => `<div class="stat"><span class="small muted">${esc(k)}</span><b>${v}</b></div>`).join('');
+    $('#rRows').innerHTML = d.turns.length ? d.turns.map(t => { const s = t.steps[t.steps.length - 1] || {outcome: 'passed', why: ''};
+      return `<tr><td class="small">${esc(t.created_at.replace('T', ' ').slice(0, 16))}</td><td><span class="pill ${esc(s.outcome)}">${esc(OUTCOME[s.outcome] || s.outcome)}</span></td>
+        <td class="small">${esc(s.why || '')}</td><td class="small muted">${(t.ms / 1000).toFixed(1)} s</td></tr>`; }).join('')
+      : '<tr><td colspan="4" class="muted">No replies yet. Try the chat above.</td></tr>';
+  } catch (e) { $('#rRows').innerHTML = `<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
+}
+$('#rRefresh').onclick = loadTraces;
+
+$('#kUpload').onclick = async () => {
+  const f = $('#kFile').files[0]; if (!f) return $('#kMsg').innerHTML = '<div class="msg bad">Choose a CSV file first.</div>';
+  try {
+    const r = await api('/knowledge', {method: 'POST', body: JSON.stringify({id: 'price-list', title: 'Price list', csv: await f.text()})});
+    const hidden = (r.degraded || []).filter(x => x.startsWith('private column'));
+    $('#kMsg').innerHTML = `<div class="msg ok">${r.entries} products loaded.${hidden.length ? ' Kept private: ' + esc(hidden.map(x => x.split(': ')[1]).join(', ')) + '.' : ''}</div>`;
+  } catch (e) { $('#kMsg').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+};
+
+async function loadTasks() {
+  try {
+    const [plan, all] = await Promise.all([api('/plan'), api('/tasks')]);
+    const row = t => `<div class="task ${t.status === 'done' ? 'done' : ''}"><div><b>#${t.id}</b> ${esc(t.title)}<div class="small muted">${esc(t.board)}${t.due ? ' · due ' + esc(t.due) : ''}</div></div>
+      ${t.status === 'done' ? '' : `<button class="ghost" data-done="${t.id}">Done</button>`}</div>`;
+    const part = (name, v) => v.length ? `<h2 style="margin-top:6px">${name}</h2><div class="tasks">${v.map(row).join('')}</div>` : '';
+    const done = all.filter(t => t.status === 'done').slice(-5);
+    $('#tList').innerHTML = (part('Overdue', plan.overdue) + part('Today', plan.today) + part('Next', plan.next) + part('Recently done', done)) || '<p class="muted">Nothing on your list.</p>';
+  } catch (e) { $('#tList').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+}
+$('#tList').onclick = async e => { const b = e.target.closest('button[data-done]'); if (!b) return;
+  try { await api(`/tasks/${b.dataset.done}/status`, {method: 'POST', body: JSON.stringify({status: 'done'})}); } catch (err) { alert(err.message); } loadTasks(); };
+$('#tAdd').onclick = async () => { const title = $('#tTitle').value.trim(); if (!title) return;
+  try { await api('/tasks', {method: 'POST', body: JSON.stringify({title, due: $('#tDue').value || null})}); $('#tTitle').value = ''; } catch (e) { alert(e.message); } loadTasks(); };
+$('#tRefresh').onclick = loadTasks;
 $('#optAdd').onclick = async () => { try { await api('/opt-outs', {method: 'POST', body: JSON.stringify({phone: $('#optPhone').value})}); $('#optPhone').value = ''; loadAll(); } catch (e) { alert(e.message); } };
 setInterval(() => { if (!$('#app').hidden) api('/campaigns').then(d => renderList(d.campaigns)).catch(() => {}); }, 10000);
 if (KEY) $('#connect').click();

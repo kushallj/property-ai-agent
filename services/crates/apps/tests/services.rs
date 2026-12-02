@@ -594,6 +594,11 @@ fn each_number_must_belong_to_the_product_it_is_said_about() {
         assert!(breach(bad, "price?").is_some(), "{bad}");
     }
     assert!(breach("It is ₹620.", "cotton kurti price?").is_some(), "the product asked about");
+    // found by CodeRabbit: no full name in question or answer, but "linen" says which row
+    assert!(breach("Linen costs ₹450.", "kurti and shirt prices").is_some());
+    assert!(breach("Linen ₹450, cotton ₹620.", "prices").is_some());
+    assert_eq!(breach("Linen costs ₹620. Cotton costs ₹450.", "prices"), None);
+    assert_eq!(breach("Kurti costs ₹450.", "prices"), None, "kurti alone fits both kurti rows");
     assert_eq!(breach("It is ₹450.", "cotton kurti price?"), None);
 }
 #[test]
@@ -640,4 +645,30 @@ fn the_contract_version_follows_the_rules_and_the_pack() {
     use biz_core::contract::version;
     assert_eq!(version(PACK), version(&PACK.replace('\n', "\r\n")));
     assert_ne!(version(PACK), version(&PACK.replace("discount", "x")));
+}
+#[tokio::test]
+async fn reasoning_can_be_left_out_for_servers_that_reject_it() {
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let s = seen.clone();
+    let url = up(Router::new().route(
+        "/chat/completions",
+        post(move |Json(b): Json<Value>| async move {
+            s.lock().unwrap().push(b);
+            Json(json!({"choices": [{"message": {"content": "x"}}]}))
+        }),
+    ))
+    .await;
+    for (prefix, reasoning) in [("RA", ""), ("RB", "omit"), ("RC", "low")] {
+        // SAFETY: these names are used by no other test.
+        unsafe {
+            std::env::set_var(format!("{prefix}_URL"), &url);
+            std::env::set_var(format!("{prefix}_MODEL"), "m");
+            std::env::set_var(format!("{prefix}_REASONING"), reasoning);
+        }
+        Endpoint::from_env(prefix).unwrap().complete("s", "u").await.unwrap();
+    }
+    let got = seen.lock().unwrap();
+    assert_eq!(got[0]["reasoning_effort"], json!("none"));
+    assert!(got[1].get("reasoning_effort").is_none(), "omitted, not null: {}", got[1]);
+    assert_eq!(got[2]["reasoning_effort"], json!("low"));
 }
