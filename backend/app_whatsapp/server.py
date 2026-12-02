@@ -192,7 +192,7 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
         return {"reply": result.reply, "approval_code": approval_code, "lead_score": result.lead_score,
                 "approval_summary": (db.get_approval(approval_code) or {}).get("summary") if approval_code else None,
                 "criteria": state.get("search_criteria") or {}, "lead": state.get("lead") or {},
-                "matches": [{k: m.get(k) for k in MATCH_FIELDS} for m in state.get("matches") or []]}
+                "matches": [{k: m.get(k) for k in MATCH_FIELDS} for m in state.get("matches") or []], "needs_human": result.needs_human}
 
 
 def request_approval(t: Tenant, thread_id: str) -> str:

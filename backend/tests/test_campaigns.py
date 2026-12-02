@@ -183,4 +183,5 @@ def test_campaign_api_end_to_end(monkeypatch):
     assert listing["daily_limit"] == 250 and listing["campaigns"][0]["stats"]["queued"] == 4
     assert client.get(f"/campaigns/{cid}/export.csv", headers=h).text.startswith("phone,name,status")
     assert client.post("/opt-outs", headers=h, json={"phone": "9822233344"}).json() == {"opted_out": "+919822233344"}
-    assert "WhatsApp Campaigns" in client.get("/admin").text
+    page = client.get("/admin").text
+    assert all(x in page for x in ("New campaign", "Try your assistant", "Reply checks", "Price list"))
