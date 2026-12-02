@@ -91,6 +91,13 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
       <input type="file" id="pFile" accept="image/jpeg,image/png,image/webp" hidden>
     </div>
 
+    <div class="card" id="yCard" hidden>
+      <div class="row" style="justify-content:space-between;align-items:center"><h2>Buyer KYC</h2><div class="row"><button class="ghost" id="yRefresh">Refresh</button><button class="ghost" id="yExport">Export CSV</button></div></div>
+      <p class="muted small" style="margin:0">When a buyer wants to order, the assistant asks for their GST number, firm name, billing address and transport, one at a time. GST numbers are checked for typing mistakes; with a GST verification service connected, they are also checked on the GST portal.</p>
+      <div class="stats" id="yStats"></div>
+      <div class="tablewrap"><table><thead><tr><th>Firm</th><th>GSTIN</th><th>Check</th><th>City and transport</th><th>Buyer</th><th></th></tr></thead><tbody id="yRows"></tbody></table></div>
+    </div>
+
     <div class="card" id="tCard" hidden>
       <div class="row" style="justify-content:space-between;align-items:center"><h2>Today's plan</h2><button class="ghost" id="tRefresh">Refresh</button></div>
       <p class="muted small" style="margin:0">Customer enquiries the assistant couldn't answer land here, so none are lost. You can also add tasks from WhatsApp or Telegram, e.g. "add task call Ramesh tomorrow".</p>
@@ -167,9 +174,9 @@ async function loadAll() {
   ME = await api('/me');
   const garments = ME.business_type === 'garments';
   $('#title').textContent = ME.name || 'Business Dashboard';
-  $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = !garments;
+  $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = $('#yCard').hidden = !garments;
   $('#chatText').placeholder = garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
-  loadTraces(); if (garments) { loadTasks(); loadPhotos(); }
+  loadTraces(); if (garments) { loadTasks(); loadPhotos(); loadKyc(); }
   const data = await api('/campaigns');
   $('#limits').textContent = `${data.firm || ''} · Daily limit ${data.daily_limit} people · sending ${data.sending_hours}`;
   renderList(data.campaigns);
@@ -305,6 +312,30 @@ $('#tList').onclick = async e => { const b = e.target.closest('button[data-done]
 $('#tAdd').onclick = async () => { const title = $('#tTitle').value.trim(); if (!title) return;
   try { await api('/tasks', {method: 'POST', body: JSON.stringify({title, due: $('#tDue').value || null})}); $('#tTitle').value = ''; } catch (e) { alert(e.message); } loadTasks(); };
 $('#tRefresh').onclick = loadTasks;
+
+const CHECK = {verified: ['ok', 'Verified on GST portal'], format_ok: ['', 'Format checked'], failed: ['bad', 'Did not verify'], no_gst: ['', 'No GST'],
+  unchecked: ['', 'Portal unreachable, format checked'], pending: ['', 'In progress']};
+async function loadKyc() {
+  try {
+    const rows = await api('/kyc'), done = rows.filter(r => r.step === 'done');
+    $('#yStats').innerHTML = [['Completed', done.length], ['Part way', rows.length - done.length], ['Need a look', rows.filter(r => r.check === 'failed' || r.name_mismatch).length]]
+      .map(([k, v]) => `<div class="stat"><span class="small muted">${k}</span><b>${v}</b></div>`).join('');
+    $('#yRows').innerHTML = rows.length ? rows.map(r => { const [cls, label] = CHECK[r.check] || ['', r.check];
+      return `<tr><td><b>${esc(r.firm || '–')}</b>${r.registration ? `<div class="small muted">GST name: ${esc(r.registration.legal_name)}</div>` : ''}${r.name_mismatch ? '<div class="small" style="color:var(--bad)">Firm name differs from GST registration</div>' : ''}</td>
+        <td>${esc(r.gstin || '–')}<div class="small muted">${esc(r.state || '')}</div></td>
+        <td><span class="pill ${cls === 'ok' ? 'completed' : cls === 'bad' ? 'cancelled' : 'paused'}">${esc(label)}</span>${r.step !== 'done' ? `<div class="small muted">Waiting for ${esc(r.step)}</div>` : ''}</td>
+        <td class="small">${esc(r.city || '–')}<div class="muted">${esc(r.transport || '')}</div></td>
+        <td class="small">${esc(r.customer)}<div class="muted">${esc(r.updated)}</div></td>
+        <td><button class="ghost" data-ydel="${esc(r.customer)}">Delete</button></td></tr>`; }).join('')
+      : '<tr><td colspan="6" class="muted">No KYC yet. It starts when a buyer wants to order.</td></tr>';
+  } catch (e) { $('#yRows').innerHTML = `<tr><td colspan="6" class="muted">${esc(e.message)}</td></tr>`; }
+}
+$('#yRefresh').onclick = loadKyc;
+$('#yRows').onclick = async e => { const b = e.target.closest('[data-ydel]'); if (!b) return;
+  if (!confirm(`Delete the KYC details of ${b.dataset.ydel}? This can't be undone.`)) return;
+  try { await api(`/kyc/${encodeURIComponent(b.dataset.ydel)}`, {method: 'DELETE'}); } catch (err) { alert(err.message); } loadKyc(); };
+$('#yExport').onclick = async () => { try { const text = await api('/kyc.csv'); const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'})); a.download = 'buyer-kyc.csv'; a.click(); } catch (e) { alert(e.message); } };
 
 const kb = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
 let photoFor = null;

@@ -58,6 +58,9 @@ def child_env(name: str, env: dict, token: str) -> dict:
         out["BACKEND_URL"] = f"http://127.0.0.1:{env.get('PORT') or 8000}"
         if env.get("TELEGRAM_BOT_TOKEN"):
             out["TELEGRAM_BOT_TOKEN"] = env["TELEGRAM_BOT_TOKEN"]
+        for k in ("GST_VERIFY_URL", "GST_VERIFY_KEY", "GST_VERIFY_HEADER"):  # optional GST portal checks
+            if env.get(k):
+                out[k] = env[k]
     return out
 
 

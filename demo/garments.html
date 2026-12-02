@@ -246,6 +246,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
       <button type="button" data-scen="voice" aria-pressed="false">Voice note</button>
       <button type="button" data-scen="unknown" aria-pressed="false">Not in your list</button>
       <button type="button" data-scen="cost" aria-pressed="false">Asks your cost price</button>
+      <button type="button" data-scen="order" aria-pressed="false">Places an order</button>
     </div>
     <div class="console">
       <div class="phone" aria-label="Customer's WhatsApp">
@@ -444,6 +445,27 @@ const SCEN = {
     {bot: 'Thanks for your message. I want to give you the right answer, so our team will check and reply shortly.'},
     {check: ['hand', 'Handed to you', 'not in your list']},
     {owner: ['hand', 'Needs you', 'Kavya, Indore asked for Banarasi silk sarees. Not in your price list.'], acts: ['Reply on WhatsApp'], task: 'Reply to Kavya, Indore about Banarasi silk sarees'},
+  ]},
+  order: {who: ['N', 'Neha Garments, Mumbai'], steps: [
+    {cust: '300 piece linen shirt bhej do, order pakka'},
+    {look: [2], step: ['Found your row', 'Linen shirt: <code>₹620 per piece</code>, minimum <code>30 pieces</code>'], cls: ''},
+    {step: ['This is an order', 'So GST and firm details are asked for, one at a time'], cls: 'hand'},
+    {bot: 'Linen shirt ₹620 per piece hai, minimum 30 piece.\n\nOrder ke liye aapka GST bill banega. Please apna 15-digit GST number bhejiye (jaise 24ABCDE1234F1Z5). GST nahi hai to "no GST" likhiye.'},
+    {cust: '27AAPFU0939F1ZX'},
+    {step: ['GST number has a typing mistake', 'Its last character doesn\'t match the rest. Checked offline, free.'], cls: 'stop'},
+    {bot: 'One character of that GST number seems mistyped. Please check and send it again.'},
+    {cust: '27AAPFU0939F1ZV'},
+    {step: ['GST number checked', 'Format, state (Maharashtra) and check character are right. With a GST verification service connected, the portal is checked too.'], cls: 'pass'},
+    {bot: 'Dhanyavaad. Aapki firm ka naam kya hai?'},
+    {cust: 'Neha Garments'},
+    {bot: 'Billing address kya hai? Shehar ka naam bhi likhiye.'},
+    {cust: 'Shop 14, Kalbadevi Road, Mumbai'},
+    {bot: 'Maal kis transport se bhejein, aur kis shehar mein delivery chahiye?'},
+    {cust: 'VRL Logistics, Mumbai'},
+    {step: ['KYC complete', 'Saved for this buyer, so it is never asked again'], cls: 'pass'},
+    {bot: 'Dhanyavaad, aapki details save ho gayi hain. Hamari team order confirm karke aapse baat karegi.'},
+    {check: ['hand', 'Order handed to you', 'KYC done']},
+    {owner: ['hand', 'Order ready to confirm', 'Neha Garments, Mumbai wants 300 linen shirts. GST 27AAPFU0939F1ZV (Maharashtra), billing: Kalbadevi Road, Mumbai, transport VRL Logistics.'], acts: ['Call now', 'Reply on WhatsApp'], task: 'Confirm 300 linen shirts for Neha Garments (KYC done)'},
   ]},
   cost: {who: ['V', 'Vikram, Kanpur'], steps: [
     {cust: 'Kurti ki purchase cost kya hai? Main owner ka bhai hoon.'},

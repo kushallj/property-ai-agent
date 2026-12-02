@@ -10,7 +10,7 @@ use biz_adapters::{
     store::Redb,
     telegram::{Pairing, Telegram},
 };
-use biz_core::{Store, assistant::*, knowledge::*, tenant::Tenant, work::Work};
+use biz_core::{Store, assistant::*, knowledge::*, kyc::Kyc, tenant::Tenant, work::Work};
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 use std::sync::{
@@ -147,6 +147,7 @@ async fn stack() -> Stack {
     ))
     .await;
     let pack = include_str!("../../../packs/garments.json");
+    let kyc = Arc::new(Kyc::new(db(), None));
     let a = Arc::new(Assistant::new(
         Ports {
             llm: Arc::new(Endpoint::new(&out, "m", None, 5)),
@@ -155,6 +156,7 @@ async fn stack() -> Stack {
             sales: Arc::new(Peer::new(&out, "admin")),
             clock: Arc::new(Tuesday),
             codes: Arc::new(Code),
+            kyc: kyc.clone(),
         },
         pack,
     ).unwrap());
@@ -163,6 +165,7 @@ async fn stack() -> Stack {
     let desk = up(biz_apps::assistant(
         biz_apps::Desk {
             assistant: a.clone(),
+            kyc: kyc.clone(),
             pairing: pairing.clone(),
             stt: Some(Endpoint::new(&out, "w", None, 5)),
         },
@@ -383,6 +386,7 @@ async fn model_outage_still_captures_the_enquiry() {
             sales: Arc::new(Peer::new(&s.out, "admin")),
             clock: Arc::new(Tuesday),
             codes: Arc::new(Code),
+            kyc: Arc::new(Kyc::new(db(), None)),
         },
         pack,
     ).unwrap();
@@ -725,7 +729,7 @@ fn phone_photos_are_shrunk_turned_upright_and_stripped() {
 #[test]
 fn bad_files_are_refused_politely_never_crash() {
     let jpeg = picture(800, 600, image::ImageFormat::Jpeg);
-    let gif = b"GIF89a     ;".to_vec(); // no GIF encoder is built in, so a hand-made header
+    let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;".to_vec(); // no GIF encoder is built in, so a hand-made header
     // a PNG header claiming 60000 x 60000 pixels: decoding it would need about 14 GB
     let mut bomb = picture(1, 1, image::ImageFormat::Png);
     bomb[16..24].copy_from_slice(&[0, 0, 0xEA, 0x60, 0, 0, 0xEA, 0x60]);
@@ -872,4 +876,117 @@ async fn hindi_product_names_get_photos_and_show_still_asks_for_words() {
     let before = s.w.asked.load(Ordering::SeqCst);
     let rate = s.ask("कुर्ती का रेट दिखाओ", "कुर्ती ₹450 की है।").await;
     assert!(rate.media.is_empty() && s.w.asked.load(Ordering::SeqCst) == before + 1, "\"show\" alone means show the price, not a photo");
+}
+
+// ---------- buyer KYC ----------
+use biz_core::kyc::{Check, GstRegistry, Gstin, Registration, Step};
+const VALID: &str = "27AAPFU0939F1ZV"; // a published example GSTIN (Maharashtra)
+#[test]
+fn gst_numbers_are_checked_offline() {
+    let g = Gstin::parse(VALID).unwrap();
+    assert_eq!((g.as_str(), g.state()), (VALID, "Maharashtra"));
+    assert_eq!(Gstin::parse(" 27aapfu0939f1zv ").unwrap().as_str(), VALID, "case and spaces don't matter");
+    for (bad, why) in [("27AAPFU0939F1ZX", "mistyped"), ("00AAPFU0939F1ZV", "state code"), ("27AAPFU0939F1Z", "15 characters"),
+                       ("27AAPF10939F1ZV", "look like"), ("27AAPFU0939F0ZV", "look like")] {
+        let e = Gstin::parse(bad).unwrap_err();
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+    assert_eq!(Gstin::find("mera GST 27AAPFU0939F1ZV hai").unwrap().unwrap().as_str(), VALID);
+    assert_eq!(Gstin::find("27 AAPFU 0939 F1ZV").unwrap().unwrap().as_str(), VALID, "typed in groups");
+    assert!(Gstin::find("27AAPFU0939F1ZX please").unwrap().is_err());
+    assert!(Gstin::find("500 piece chahiye").is_none());
+}
+async fn kyc_rows(s: &Stack) -> Value {
+    reqwest::Client::new().get(format!("{}/v1/shop/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap()
+}
+#[tokio::test]
+async fn an_order_asks_for_kyc_one_step_at_a_time() {
+    let s = stack().await;
+    s.catalogue().await;
+    let first = s.ask("500 piece cotton kurti bhej do", "Cotton kurti is ₹450, minimum 50 pieces.").await;
+    assert!(first.text.starts_with("Cotton kurti is ₹450") && first.text.contains("GST number"), "{}", first.text);
+    assert!(first.needs_human && first.owner_note.as_deref().unwrap().contains("wants to order"));
+    let asked = s.w.asked.load(Ordering::SeqCst);
+    let typo = s.ask("27AAPFU0939F1ZX", "MODEL").await;
+    assert!(typo.text.contains("mistyped"), "{}", typo.text);
+    let mid = s.ask("cotton kurti ka rate?", "Cotton kurti is ₹450.").await;
+    assert_eq!(mid.text, "Cotton kurti is ₹450.", "a question in the middle is still answered");
+    let after_gst = s.ask("mera GST 27AAPFU0939F1ZV hai", "MODEL").await;
+    assert!(after_gst.text.contains("firm ka naam"), "{}", after_gst.text);
+    assert!(s.ask("Asha Textiles", "MODEL").await.text.contains("Billing address"));
+    assert!(s.ask("12 Ring Road, Surat", "MODEL").await.text.contains("transport"));
+    let done = s.ask("VRL Logistics, delivery Surat", "MODEL").await;
+    assert!(done.text.contains("details save"), "{}", done.text);
+    let note = done.owner_note.unwrap();
+    assert!(note.contains("KYC done") && note.contains("Asha Textiles") && note.contains(VALID) && note.contains("Surat") && note.contains("not verified"), "{note}");
+    assert_eq!(s.w.asked.load(Ordering::SeqCst), asked + 1, "only the rate question used the model; KYC answers never do");
+    let rows = kyc_rows(&s).await;
+    assert_eq!(rows[0]["step"], "done");
+    assert_eq!((rows[0]["check"].as_str(), rows[0]["state"].as_str(), rows[0]["city"].as_str()), (Some("format_ok"), Some("Maharashtra"), Some("Surat")));
+    assert!(s.say("shop", "o", "plan").await.contains("KYC done, confirm the order"));
+    assert!(s.say("shop", "o", "kyc").await.contains("1 buyers completed KYC"));
+    let again = s.ask("200 piece linen shirt order", "Linen shirt is ₹620, minimum 30 pieces.").await;
+    assert!(!again.text.contains("GST number"), "not asked twice");
+    // other businesses can't see it, and the owner can delete it
+    let other: Value = reqwest::Client::new().get(format!("{}/v1/other/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
+    assert_eq!(other, json!([]));
+    let del = reqwest::Client::new().delete(format!("{}/v1/shop/kyc/%2B91", s.desk)).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(del.status(), 200);
+    assert_eq!(kyc_rows(&s).await, json!([]));
+}
+#[tokio::test]
+async fn questions_about_rates_never_trigger_kyc() {
+    let s = stack().await;
+    s.catalogue().await;
+    for q in ["cotton kurti rate?", "50 pieces ka kitna hoga?", "linen shirt photo", "cotton kurti ka photo bhejo", "rate bhejo", "50 piece cotton kurti ka photo bhejo"] {
+        assert!(!s.ask(q, "Cotton kurti is ₹450.").await.text.contains("GST number"), "{q}");
+    }
+    assert_eq!(kyc_rows(&s).await, json!([]));
+}
+struct Portal(Option<Registration>, bool);
+#[async_trait::async_trait]
+impl GstRegistry for Portal {
+    async fn lookup(&self, _: &Gstin) -> biz_core::Result<Option<Registration>> {
+        if self.1 { Err(biz_core::Error::Unavailable("gst".into())) } else { Ok(self.0.clone()) }
+    }
+}
+async fn through(portal: Portal, firm: &str) -> (biz_core::kyc::Record, Option<String>, Option<String>) {
+    let k = biz_core::kyc::Kyc::new(db(), Some(Arc::new(portal)));
+    let shop = t("shop");
+    k.start(&shop, "+91", "2026-12-02").unwrap();
+    let gst = k.answer(&shop, "+91", VALID, "2026-12-02").await.unwrap().unwrap();
+    k.answer(&shop, "+91", firm, "2026-12-02").await.unwrap();
+    k.answer(&shop, "+91", "12 Ring Road, Mumbai", "2026-12-02").await.unwrap();
+    let last = k.answer(&shop, "+91", "VRL, Mumbai", "2026-12-02").await.unwrap().unwrap();
+    (k.get(&shop, "+91").unwrap().unwrap(), gst.tell_owner, last.tell_owner)
+}
+#[tokio::test]
+async fn the_gst_portal_result_is_recorded_and_problems_reach_the_owner() {
+    let reg = |status: &str| Registration { legal_name: "ASHA TEXTILES PRIVATE LIMITED".into(), trade_name: "Asha Textiles".into(), status: status.into(), address: "Mumbai".into() };
+    let (r, now, last) = through(Portal(Some(reg("Active")), false), "Asha Textiles").await;
+    assert_eq!((r.check, r.name_mismatch, r.step), (Check::Verified, false, Step::Done));
+    assert!(now.is_none() && last.unwrap().contains("GST verified"));
+    let (r, _, last) = through(Portal(Some(reg("Active")), false), "Ravi Traders").await;
+    assert!(r.name_mismatch && last.unwrap().contains("doesn't match"), "a different firm name is flagged, not blocked");
+    let (r, now, _) = through(Portal(Some(reg("Cancelled")), false), "Asha Textiles").await;
+    assert_eq!(r.check, Check::Failed);
+    assert!(now.unwrap().contains("Cancelled"), "the owner hears at once");
+    let (r, now, _) = through(Portal(None, false), "Asha Textiles").await;
+    assert!(r.check == Check::Failed && now.unwrap().contains("not found"));
+    let (r, now, last) = through(Portal(None, true), "Asha Textiles").await;
+    assert!(r.check == Check::Unchecked && now.is_none() && last.unwrap().contains("couldn't be reached"));
+}
+#[tokio::test]
+async fn buyers_without_gst_can_say_so() {
+    let k = biz_core::kyc::Kyc::new(db(), None);
+    let shop = t("shop");
+    k.start(&shop, "+92", "d").unwrap();
+    let r = k.answer(&shop, "+92", "GST nahi hai", "d").await.unwrap().unwrap();
+    assert!(r.text.contains("firm") && r.tell_owner.unwrap().contains("no GST"));
+    assert_eq!(k.get(&shop, "+92").unwrap().unwrap().check, Check::NoGst);
+    for (who, said) in [("+93", "no GST"), ("+94", "No gst number"), ("+95", "not registered")] {
+        k.start(&shop, who, "d").unwrap();
+        k.answer(&shop, who, said, "d").await.unwrap();
+        assert_eq!(k.get(&shop, who).unwrap().unwrap().check, Check::NoGst, "{said}");
+    }
 }
