@@ -113,16 +113,16 @@ def test_one_model_failure_never_silences_the_customer_for_good(fail_at):
 def test_a_database_crash_between_a_tool_call_and_its_answer_is_recovered(monkeypatch):
     """The one place a tool call can be left open. Models refuse a history that contains one."""
     from src.graph_nodes import database_query_node as q
-    real = q.search_listings
+    real = q.search
 
     def broken(*a, **k):
         raise sqlite3.OperationalError("database is locked")
-    monkeypatch.setattr(q, "search_listings", broken)
+    monkeypatch.setattr(q, "search", broken)
     model = ScriptedModel(replies=[call("ToSearchAgent", {"request": "a"})], extractions=[Extraction(**EX)])
     g = create_graph(llm=model)
     with pytest.raises(sqlite3.OperationalError):
         run_turn(g, "default:t", ASK)
-    monkeypatch.setattr(q, "search_listings", real)
+    monkeypatch.setattr(q, "search", real)
     model.replies = [AIMessage(content="Hello again.")]
     assert run_turn(g, "default:t", "hello?").reply == "Hello again."
     well_formed(model.seen[-1])

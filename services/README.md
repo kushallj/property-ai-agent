@@ -32,6 +32,21 @@ Not enforced: claims outside the trade's list in `packs/`. Review real chats in 
 
 ## Run
 
+Property brokers can try the first Rust migration slice through the authenticated
+`POST /listings/rust-preview` backend route. Send `city`, `bhk` and `max_price` in
+rupees, with optional `locality`, `min_price` and `ready_to_move`. The backend
+reads that broker's SQLite inventory and returns up to three matches, a search note,
+and a reply assembled from listing fields. The minimum price informs ranking as in
+the existing Python search. Results over the maximum are labelled individually.
+The preview does not send messages, update leads, or book appointments.
+
+For rollout, set `PROPERTY_RUST_SHADOW` to a comma-separated list of broker IDs to
+compare Rust and Python result order in backend logs while serving Python results.
+Set `PROPERTY_RUST_PILOTS` to broker IDs that should serve Rust search results.
+Both variables are empty by default. Include a broker in both lists to keep
+comparison logging during the pilot. Rust service errors fall back to Python
+search. Remove a broker from the pilot list to switch them back.
+
 Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 
 Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:

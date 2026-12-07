@@ -1,7 +1,7 @@
 from langchain_core.runnables import RunnableConfig
 
 from src.util.create_node import ack_tool_calls
-from src.util.db import search_listings
+from src.property_search import search
 from src.util.india import emi, format_inr
 from src.util.state import State
 
@@ -28,7 +28,7 @@ def query_database(state: State, config: RunnableConfig) -> dict:
             "messages": ack_tool_calls(last, f"Details saved. Before searching, ask the customer for: {missing[0]} (one question only)."),
         }
 
-    matches, note = search_listings(crit, tenant_id=tenant_id)
+    matches, note = search(crit, tenant_id)
     if not matches:
         result = "No listings match yet. Tell the customer we will message them as soon as something fits, and ask if they are flexible on locality or budget."
     else:

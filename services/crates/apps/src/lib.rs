@@ -17,6 +17,7 @@ use biz_core::{
     assistant::{Assistant, Clock, Reply},
     knowledge::{Answerable, Knowledge},
     media::{MAX_UPLOAD, Photo, Photos},
+    property,
     tenant::Tenant,
     work::*,
 };
@@ -174,10 +175,17 @@ struct Turn {
     text: String,
     message_id: String,
 }
+#[derive(Deserialize)]
+struct PropertySearch {
+    criteria: property::Criteria,
+    listings: Vec<property::Listing>,
+}
+
 pub fn assistant(d: Desk, token: String) -> Router {
     let routes = Router::new()
         .route("/v1/{t}/owner", post(owner))
         .route("/v1/{t}/customer", post(customer))
+        .route("/v1/{t}/property/search", post(property_search))
         .route("/v1/{t}/pair", post(pair).delete(unpair))
         .route("/v1/{t}/kyc", get(kyc_list))
         .route("/v1/{t}/kyc/{customer}", delete(kyc_delete))
@@ -187,6 +195,11 @@ pub fn assistant(d: Desk, token: String) -> Router {
         token,
     )
 }
+async fn property_search(Path(t): Path<String>, Json(search): Json<PropertySearch>) -> Out<property::Search> {
+    Tenant::parse(&t)?;
+    Ok(Json(property::find(search.criteria, search.listings)?))
+}
+
 async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
     Ok(Json(
         d.assistant

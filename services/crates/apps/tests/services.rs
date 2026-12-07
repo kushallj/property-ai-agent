@@ -222,6 +222,7 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
     for u in [
         format!("{}/v1/shop/search", s.know),
         format!("{}/v1/shop/owner", s.desk),
+        format!("{}/v1/shop/property/search", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -247,6 +248,19 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         .status(),
         400
     );
+}
+#[tokio::test]
+async fn property_preview_returns_inventory_facts_without_a_model_call() {
+    let s = stack().await;
+    let response = s.post(format!("{}/v1/shop/property/search", s.desk), json!({
+        "criteria": {"city": "Pune", "bhk": 3, "max_price": 10_000_000},
+        "listings": [{"listing_id":"p1", "project":"Green Park", "city":"Pune",
+            "locality":"Baner", "bhk":3, "price_inr":9_800_000, "carpet_sqft":1200, "ready_to_move":1}]
+    })).await;
+    assert!(response.status().is_success());
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["matches"][0]["listing_id"], "p1");
+    assert_eq!(body["reply"], "Green Park | Baner, Pune | 3 BHK | 1200 sq ft carpet | ₹98,00,000");
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

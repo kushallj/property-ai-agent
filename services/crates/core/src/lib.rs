@@ -4,6 +4,8 @@ pub mod contract;
 pub mod knowledge;
 pub mod kyc;
 pub mod media;
+pub mod money;
+pub mod property;
 pub mod search;
 pub mod tenant;
 pub mod work;
