@@ -6,6 +6,7 @@ pub mod kyc;
 pub mod media;
 pub mod money;
 pub mod property;
+pub mod property_leads;
 pub mod search;
 pub mod tenant;
 pub mod work;

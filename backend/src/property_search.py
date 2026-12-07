@@ -27,16 +27,23 @@ def rust_search(tenant_id: str, criteria: dict) -> tuple[dict, dict]:
     return {**result, "skipped_listings": skipped}, inventory
 
 
-def search(criteria: dict, tenant_id: str) -> tuple[list[dict], str]:
+def rollout(tenant_id: str) -> tuple[bool, bool]:
+    if not services.enabled():
+        return False, False
     pilots = {tenant.strip() for tenant in os.getenv("PROPERTY_RUST_PILOTS", "").split(",")}
     shadows = {tenant.strip() for tenant in os.getenv("PROPERTY_RUST_SHADOW", "").split(",")}
-    if not services.enabled() or tenant_id not in pilots | shadows:
+    return tenant_id in pilots, tenant_id in shadows
+
+
+def search(criteria: dict, tenant_id: str) -> tuple[list[dict], str]:
+    pilot, shadow = rollout(tenant_id)
+    if not (pilot or shadow):
         return db.search_listings(criteria, tenant_id=tenant_id)
 
     try:
         result, inventory = rust_search(tenant_id, criteria)
         rust_matches = [inventory[row["listing_id"]] for row in result["matches"]]
-        if tenant_id in pilots and tenant_id not in shadows:
+        if pilot and not shadow:
             return rust_matches, result["note"]
     except (services.ServiceError, KeyError, TypeError):
         logger.warning("Rust property search unavailable for tenant %s; using Python", tenant_id)
@@ -46,4 +53,4 @@ def search(criteria: dict, tenant_id: str) -> tuple[list[dict], str]:
     same = [row["listing_id"] for row in rust_matches] == [row["listing_id"] for row in python_matches]
     logger.info("Property search comparison tenant=%s same_order=%s rust_count=%d python_count=%d",
                 tenant_id, same, len(rust_matches), len(python_matches))
-    return (rust_matches, result["note"]) if tenant_id in pilots else (python_matches, note)
+    return (rust_matches, result["note"]) if pilot else (python_matches, note)

@@ -223,6 +223,7 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         format!("{}/v1/shop/search", s.know),
         format!("{}/v1/shop/owner", s.desk),
         format!("{}/v1/shop/property/search", s.desk),
+        format!("{}/v1/shop/property/score", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -261,6 +262,40 @@ async fn property_preview_returns_inventory_facts_without_a_model_call() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["matches"][0]["listing_id"], "p1");
     assert_eq!(body["reply"], "Green Park | Baner, Pune | 3 BHK | 1200 sq ft carpet | ₹98,00,000");
+}
+#[tokio::test]
+async fn property_score_keeps_the_existing_broker_rubric() {
+    let s = stack().await;
+    let url = format!("{}/v1/shop/property/score", s.desk);
+    let hot = s.post(url.clone(), json!({
+        "timeline_months": 2, "budget": "₹1 Cr", "match_count": 1, "financing": "ready",
+        "wants_visit": true, "video_visit": true, "has_locality": true, "has_bhk": true,
+        "has_purpose_or_readiness": true, "has_name": true, "has_phone": true, "human_turns": 7
+    })).await;
+    let hot: Value = hot.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(hot, json!({
+        "total": 96, "band": "Hot", "next_action": "Call within the hour and lock a site visit.",
+        "factors": [
+            {"factor":"Timeline", "points":25, "max":25, "reason":"2 months"},
+            {"factor":"Budget fit", "points":20, "max":20, "reason":"1 listings within ₹1 Cr"},
+            {"factor":"Financing", "points":15, "max":15, "reason":"Loan sanctioned / own funds"},
+            {"factor":"Buying intent", "points":18, "max":20, "reason":"asked for a video tour, specific locality"},
+            {"factor":"Contact info", "points":8, "max":10, "reason":"Number known + name"},
+            {"factor":"Engagement", "points":10, "max":10, "reason":"7 messages"}
+        ]
+    }));
+    let warm = s.post(url.clone(), json!({
+        "timeline_months": 4, "budget": "₹1 Cr", "match_count": 2, "above_budget": true,
+        "financing": "needs_loan", "has_city": true, "has_phone": true, "human_turns": 3
+    })).await;
+    let warm: Value = warm.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(warm["total"], 50);
+    assert_eq!(warm["band"], "Warm");
+    assert_eq!(warm["factors"][1]["reason"], "Closest options are above budget");
+    let cold = s.post(url, json!({})).await;
+    let cold: Value = cold.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(cold["total"], 4);
+    assert_eq!(cold["band"], "Cold");
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

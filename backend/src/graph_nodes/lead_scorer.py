@@ -1,10 +1,10 @@
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
+from src import property_leads
 from src.tenancy import from_config
 from src.util import db
 from src.util.india import format_inr
-from src.util.lead_scoring import score_lead
 from src.util.notify import notify_broker
 from src.util.state import State
 
@@ -15,7 +15,7 @@ def lead_scorer(state: State, config: RunnableConfig) -> dict:
     crit = state.get("search_criteria") or {}
     matches = state.get("matches") or []
     turns = sum(isinstance(m, HumanMessage) for m in state["messages"])
-    score = score_lead(lead, crit, matches, turns, state.get("match_note") or "")
+    score = property_leads.score(tenant.id, lead, crit, matches, turns, state.get("match_note") or "")
 
     thread_id = config.get("configurable", {}).get("thread_id", "unknown")
     row = db.upsert_lead(thread_id, lead, crit, score, tenant_id=tenant.id)

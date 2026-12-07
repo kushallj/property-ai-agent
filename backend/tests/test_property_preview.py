@@ -1,8 +1,9 @@
 from fastapi.testclient import TestClient
 
 from app_whatsapp import server
-from src import property_search, services, tenancy
+from src import property_leads, property_search, services, tenancy
 from src.util import db
+from src.util.lead_scoring import score_lead
 from tests.test_agent import temp_db  # noqa: F401  (fixture)
 
 
@@ -52,3 +53,35 @@ def test_per_broker_shadow_pilot_and_fallback(monkeypatch, caplog):
     assert property_search.search({"offline": True}, "pilot") == baseline
     assert property_search.search({}, "other") == baseline
     assert calls == ["shadow", "pilot", "pilot"]
+
+
+def test_lead_score_rollout_preserves_explanations_and_keeps_contact_details_local(monkeypatch, caplog):
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_SHADOW", "shadow")
+    lead = {"phone": "+910000000000", "name": "Test Buyer", "timeline_months": 4, "financing": "needs_loan"}
+    criteria = {"city": "Pune", "max_price": 10_000_000, "ready_to_move": False}
+    matches = [{"listing_id": "private-listing"}]
+    baseline = score_lead(lead, criteria, matches, 3, "above budget")
+    rust = {**baseline, "next_action": "same score, distinctly routed"}
+    calls = []
+
+    def service_call(service, method, path, payload, *, timeout):
+        calls.append(path)
+        assert (service, method, timeout) == ("assistant", "POST", 5)
+        assert payload["has_name"] and payload["has_phone"]
+        assert payload["has_purpose_or_readiness"] and payload["above_budget"]
+        assert payload["budget"] == "₹1 Cr" and payload["match_count"] == 1
+        assert not {"name", "phone", "matches"} & payload.keys()
+        if path.endswith("/offline/property/score"):
+            raise services.ServiceError(503, "offline")
+        return baseline if "/shadow/" in path else rust
+
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "pilot,offline")
+    monkeypatch.setattr(services, "call", service_call)
+    with caplog.at_level("INFO", logger=property_leads.__name__):
+        assert property_leads.score("shadow", lead, criteria, matches, 3, "above budget") == baseline
+    assert "same_score=True" in caplog.text
+    assert property_leads.score("pilot", lead, criteria, matches, 3, "above budget") == rust
+    assert property_leads.score("offline", lead, criteria, matches, 3, "above budget") == baseline
+    assert property_leads.score("other", lead, criteria, matches, 3, "above budget") == baseline
+    assert len(calls) == 3

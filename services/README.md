@@ -47,6 +47,11 @@ Both variables are empty by default. Include a broker in both lists to keep
 comparison logging during the pilot. Rust service errors fall back to Python
 search. Remove a broker from the pilot list to switch them back.
 
+The same rollout also controls property lead scoring. Shadow mode compares the
+complete score and factor explanations while keeping the Python score for lead
+updates. Pilot mode uses the Rust score and falls back to Python on a service
+error. Lead storage and hot-lead alerts continue through the existing backend.
+
 Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 
 Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:
