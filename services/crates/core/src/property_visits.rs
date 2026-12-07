@@ -70,6 +70,9 @@ pub struct Interval {
 }
 
 pub fn slot_conflict(slot: Slot) -> Option<String> {
+    if slot.end <= slot.start {
+        return Some("The visit must end after it starts.".into());
+    }
     if slot.start <= slot.now {
         return Some("That time has already passed.".into());
     }
@@ -100,6 +103,9 @@ pub struct Availability {
 }
 
 pub fn available_slots(day: Availability) -> crate::Result<Vec<NaiveDateTime>> {
+    if day.occupied.iter().any(|busy| busy.end <= busy.start) {
+        return Err(crate::Error::Invalid("Busy intervals must end after they start.".into()));
+    }
     if day.opens.date() != day.closes.date()
         || day.opens >= day.closes
         || !(1..=1_440).contains(&day.duration_minutes)

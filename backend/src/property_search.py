@@ -9,11 +9,14 @@ logger = logging.getLogger(__name__)
 FIELDS = ("listing_id", "project", "city", "locality", "bhk", "price_inr", "carpet_sqft", "ready_to_move")
 
 
-def rust_search(tenant_id: str, criteria: dict) -> tuple[dict, dict]:
+def rust_search(tenant_id: str, criteria: dict, *, live: bool = False) -> tuple[dict, dict]:
     db.ensure_listings(tenant_id)
     inventory = {}
     skipped = 0
     for row in db.list_listings(tenant_id):
+        area = row["carpet_sqft"]
+        if live and isinstance(area, float) and not area.is_integer():
+            raise services.ServiceError(400, "Rust property search requires whole-number carpet areas")
         if any(type(row[field]) is not int or row[field] <= 0 for field in ("bhk", "price_inr", "carpet_sqft")):
             skipped += 1
             continue
@@ -41,7 +44,7 @@ def search(criteria: dict, tenant_id: str) -> tuple[list[dict], str]:
         return db.search_listings(criteria, tenant_id=tenant_id)
 
     try:
-        result, inventory = rust_search(tenant_id, criteria)
+        result, inventory = rust_search(tenant_id, criteria, live=True)
         rust_matches = [inventory[row["listing_id"]] for row in result["matches"]]
         if pilot and not shadow:
             return rust_matches, result["note"]

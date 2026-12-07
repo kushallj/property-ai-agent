@@ -328,6 +328,8 @@ async fn property_visit_checks_enforce_requested_dates_and_local_availability() 
         assert_eq!(body, json!({"conflict":expected}));
     }
     for (start, end, expected) in [
+        ("10:00:00", "10:00:00", Some("The visit must end after it starts.")),
+        ("12:00:00", "11:45:00", Some("The visit must end after it starts.")),
         ("10:00:00", "10:45:00", Some("That time has already passed.")),
         ("18:30:00", "19:15:00", Some("Visits run 10:00 to 19:00 IST.")),
         ("11:00:00", "11:45:00", Some("That slot is already booked.")),
@@ -342,6 +344,7 @@ async fn property_visit_checks_enforce_requested_dates_and_local_availability() 
         assert_eq!(body, json!({"conflict":expected}));
     }
 }
+
 #[tokio::test]
 async fn property_visit_availability_returns_ordered_hourly_starts() {
     let s = stack().await;
@@ -355,6 +358,11 @@ async fn property_visit_availability_returns_ordered_hourly_starts() {
     let response = s.post(url.clone(), request.clone()).await;
     let body: Value = response.error_for_status().unwrap().json().await.unwrap();
     assert_eq!(body, json!({"starts":["2026-12-12T12:00:00","2026-12-12T13:00:00"]}));
+    let mut invalid = request.clone();
+    for end in ["2026-12-12T11:15:00", "2026-12-12T11:00:00"] {
+        invalid["occupied"][0]["end"] = json!(end);
+        assert_eq!(s.post(url.clone(), invalid.clone()).await.status().as_u16(), 400);
+    }
     request["duration_minutes"] = json!(0);
     assert_eq!(s.post(url, request).await.status().as_u16(), 400);
 }

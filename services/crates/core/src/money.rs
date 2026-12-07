@@ -95,8 +95,10 @@ fn below_hundred(n: u64) -> String {
 }
 
 /// `amount` times `pct` per cent, rounded to the nearest paisa (half away from zero).
+/// Results above the representable range saturate at `Paise::MAX`.
 pub fn percent(amount: Paise, pct_hundredths: u64) -> Paise {
-    (amount * pct_hundredths + 5_000) / 10_000
+    let rounded = (u128::from(amount) * u128::from(pct_hundredths) + 5_000) / 10_000;
+    Paise::try_from(rounded).unwrap_or(Paise::MAX)
 }
 
 #[cfg(test)]
@@ -135,5 +137,8 @@ mod tests {
         assert_eq!(percent(12_250_00, 500), 612_50);
         assert_eq!(percent(333, 500), 17); // 16.65 paise
         assert_eq!(percent(1_00, 250), 3); // 2.5 rounds up
+        assert_eq!(percent(Paise::MAX, 1), 1_844_674_407_370_955);
+        assert_eq!(percent(Paise::MAX, 10_000), Paise::MAX);
+        assert_eq!(percent(Paise::MAX, u64::MAX), Paise::MAX);
     }
 }

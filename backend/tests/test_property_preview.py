@@ -14,6 +14,7 @@ def test_property_preview_uses_the_authenticated_brokers_inventory(temp_db, monk
         broker.id,
         "listing_id,project,city,locality,bhk,carpet_sqft,price_inr,ready_to_move\n"
         "mine,Green Park,Pune,Baner,3,1200,9800000,yes\n"
+        "fractional,Fractional area,Pune,Baner,3,1200.5,9800000,yes\n"
         "incomplete,Needs a price,Pune,Baner,3,1200,,yes\n",
     )
     calls = []
@@ -24,7 +25,7 @@ def test_property_preview_uses_the_authenticated_brokers_inventory(temp_db, monk
     assert client.post(path, json=criteria).status_code == 401
     response = client.post(path, json=criteria, headers={"X-API-Key": key, "X-Tenant": "default"})
     assert response.status_code == 200
-    assert response.json()["skipped_listings"] == 1
+    assert response.json()["skipped_listings"] == 2
     [(service, method, route, payload)] = calls
     assert (service, method, route) == ("assistant", "POST", "/v1/pune-broker/property/search")
     assert [row["listing_id"] for row in payload["listings"]] == ["mine"]
@@ -39,7 +40,8 @@ def test_per_broker_shadow_pilot_and_fallback(monkeypatch, caplog):
     calls = []
     monkeypatch.setattr(db, "search_listings", lambda criteria, tenant_id: baseline)
 
-    def rust(tenant_id, criteria):
+    def rust(tenant_id, criteria, *, live):
+        assert live
         calls.append(tenant_id)
         if criteria.get("offline"):
             raise services.ServiceError(503, "offline")
@@ -53,6 +55,23 @@ def test_per_broker_shadow_pilot_and_fallback(monkeypatch, caplog):
     assert property_search.search({"offline": True}, "pilot") == baseline
     assert property_search.search({}, "other") == baseline
     assert calls == ["shadow", "pilot", "pilot"]
+
+
+def test_fractional_carpet_area_falls_back_to_python_in_live_search(temp_db, monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    db.replace_listings(
+        "default",
+        "listing_id,project,city,locality,bhk,carpet_sqft,price_inr,ready_to_move\n"
+        "fractional,Fractional area,Pune,Baner,3,1200.5,9800000,yes\n",
+    )
+
+    def unexpected_call(*args, **kwargs):
+        raise AssertionError("fractional carpet area must not be sent to Rust")
+
+    monkeypatch.setattr(services, "call", unexpected_call)
+    matches, _ = property_search.search({"city": "Pune", "bhk": 3, "max_price": 10_000_000}, "default")
+    assert [(row["listing_id"], row["carpet_sqft"]) for row in matches] == [("fractional", 1200.5)]
 
 
 def test_lead_score_rollout_preserves_explanations_and_keeps_contact_details_local(monkeypatch, caplog):
