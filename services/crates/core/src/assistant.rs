@@ -4,6 +4,8 @@ use crate::{
     Error, Result,
     contract::{self, Claims},
     knowledge::Answerable,
+    kyc::Kyc,
+    media::Photo,
     search::tokens,
     tenant::Tenant,
     work::{NewTask, Plan, Status, Task},
@@ -24,6 +26,8 @@ pub trait Llm: Send + Sync {
 #[async_trait]
 pub trait KnowledgePort: Send + Sync {
     async fn search(&self, t: &Tenant, query: &str) -> Result<Answerable>;
+    /// Photos of the products a question is about. The service chooses them, never a model.
+    async fn photos(&self, t: &Tenant, query: &str) -> Result<Vec<Photo>>;
 }
 #[async_trait]
 pub trait WorkPort: Send + Sync {
@@ -69,6 +73,13 @@ pub struct Pack {
     /// Put before the business's own rows when a model's wording can't be trusted.
     pub own_words: String,
     pub claims: Claims,
+    #[serde(default)]
+    pub photo_words: Vec<String>,
+    #[serde(default)]
+    pub photo_reply: String,
+    /// Words that mean "I want to order", which is when buyer KYC is asked for.
+    #[serde(default)]
+    pub order_words: Vec<String>,
 }
 pub struct Ports {
     pub llm: Arc<dyn Llm>,
@@ -77,6 +88,7 @@ pub struct Ports {
     pub sales: Arc<dyn SalesPort>,
     pub clock: Arc<dyn Clock>,
     pub codes: Arc<dyn Codes>,
+    pub kyc: Arc<Kyc>,
 }
 struct Pending {
     code: String,
@@ -103,6 +115,7 @@ enum Intent {
     Add(String),
     Confirm(String),
     Cancel,
+    Kyc,
     Ask,
     Help,
 }
@@ -113,6 +126,17 @@ pub struct Reply {
     /// For the audit record only. Never shown to a customer.
     #[serde(default)]
     pub trace: Trace,
+    /// Photos to send after the text, from the shop's own catalogue.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<Media>,
+    /// What the owner should be told, when it is more specific than "a customer needs you".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_note: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Media {
+    pub url: String,
+    pub caption: String,
 }
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Trace {
@@ -123,7 +147,7 @@ pub struct Trace {
 }
 
 const EXPIRES: Duration = Duration::from_secs(300);
-const HELP: &str = "You can say: \"plan\", \"leads\", \"campaigns\", \"add task call Ramesh tomorrow\", \"done 3\", \
+const HELP: &str = "You can say: \"plan\", \"leads\", \"campaigns\", \"kyc\", \"add task call Ramesh tomorrow\", \"done 3\", \
 \"start campaign 2\", \"pause campaign 2\", or ask about your catalogue.";
 
 impl Assistant {
@@ -203,6 +227,7 @@ impl Assistant {
                     _ => "That campaign changed since you were asked, so I did not start it. Please ask again.".into(),
                 },
             },
+            Intent::Kyc => show_kyc(&self.p.kyc.list(t)?),
             Intent::Ask => return self.answer(t, text).await,
             Intent::Help => HELP.into(),
         };
@@ -217,12 +242,38 @@ impl Assistant {
         text: &str,
         message_id: &str,
     ) -> Result<Reply> {
-        let reply = match self.answer(t, text).await {
+        let today = self.p.clock.today().to_string();
+        // Part way through KYC: this message is probably the next answer.
+        if let Some(turn) = self.p.kyc.answer(t, from, text, &today).await? {
+            let mut r = self.reply(turn.text, "kyc", "", &[]);
+            r.needs_human = turn.tell_owner.is_some();
+            r.owner_note = turn.tell_owner;
+            if turn.done {
+                let task = NewTask { title: format!("Order from {from}: KYC done, confirm the order"), board: "Enquiries".into(), priority: 1,
+                                     due: Some(self.p.clock.today()), assignee: None, request_id: Some(format!("{message_id}-kyc")) };
+                self.p.work.add(t, task).await?;
+            }
+            return Ok(r);
+        }
+        let reply = match self.photo_reply(t, text).await {
+            Some(r) => Ok(r),
+            None => self.answer(t, text).await,
+        };
+        let mut reply = match reply {
             Err(Error::Unavailable(x)) => self.unsure("unavailable", &x),
             other => other?,
         };
         let words = tokens(text);
         let buying = self.pack.enquiry_words.iter().any(|w| words.contains(w));
+        // Wanting to order is when GST and firm details are needed, before anything is billed.
+        let photo_ask = self.pack.photo_words.iter().any(|w| words.contains(w));
+        if !photo_ask && ordering(text, &self.pack.order_words)
+            && let Some(ask) = self.p.kyc.start(t, from, &today)?
+        {
+            reply.text = format!("{}\n\n{ask}", reply.text);
+            reply.needs_human = true;
+            reply.owner_note = Some(format!("{from} wants to order. KYC (GST, firm, address, transport) has been asked for.\n{}", text.chars().take(200).collect::<String>()));
+        }
         if buying || reply.needs_human {
             let short: String = text.chars().take(160).collect();
             let task = NewTask {
@@ -240,10 +291,27 @@ impl Assistant {
 
     fn reply(&self, text: String, outcome: &str, why: &str, sources: &[String]) -> Reply {
         let trace = Trace { contract: self.contract.clone(), outcome: outcome.into(), why: why.chars().take(120).collect(), sources: sources.to_vec() };
-        Reply { text, needs_human: !matches!(outcome, "passed" | "command"), trace }
+        Reply { text, needs_human: !matches!(outcome, "passed" | "command" | "photo" | "kyc"), trace, media: vec![], owner_note: None }
     }
     fn unsure(&self, outcome: &str, why: &str) -> Reply {
         self.reply(self.pack.fallback.clone(), outcome, why, &[])
+    }
+
+    /// "Kurti ka photo bhejo": the photo comes from the catalogue, not from a model.
+    /// None means this isn't a photo request (or photos are unavailable), so answer in words.
+    async fn photo_reply(&self, t: &Tenant, text: &str) -> Option<Reply> {
+        let words = tokens(text);
+        if !self.pack.photo_words.iter().any(|w| words.contains(w)) {
+            return None;
+        }
+        let photos = self.p.knowledge.photos(t, text).await.ok()?;
+        if photos.is_empty() {
+            return Some(self.unsure("no_photo", ""));
+        }
+        let sources: Vec<String> = photos.iter().map(|p| p.product.clone()).collect();
+        let mut r = self.reply(self.pack.photo_reply.clone(), "photo", "", &sources);
+        r.media = photos.into_iter().map(|p| Media { url: p.url, caption: p.product }).collect();
+        Some(r)
     }
 
     async fn answer(&self, t: &Tenant, question: &str) -> Result<Reply> {
@@ -339,6 +407,35 @@ impl Assistant {
     }
 }
 
+/// "500 piece bhej do", "order confirm", "book 20 dozen": an order, as opposed to a question about rates.
+fn ordering(text: &str, words: &[String]) -> bool {
+    let t = tokens(text);
+    let said = words.iter().any(|w| t.contains(w));
+    let qty = t.windows(2).any(|p| p[0].parse::<u32>().is_ok_and(|n| n >= 10)
+        && ["piece", "pieces", "pcs", "pc", "dozen", "metre", "metres", "meter", "meters", "mtr", "set", "sets", "than"].contains(&p[1].as_str()));
+    said || (qty && !text.contains('?'))
+}
+
+fn show_kyc(all: &[crate::kyc::Record]) -> String {
+    use crate::kyc::Check;
+    if all.is_empty() {
+        return "No buyer KYC yet. It is asked for when a buyer wants to order.".into();
+    }
+    let done: Vec<_> = all.iter().filter(|r| r.complete()).collect();
+    let waiting = all.len() - done.len();
+    let flag = |r: &crate::kyc::Record| match r.check {
+        Check::Verified if r.name_mismatch => "name differs from GST",
+        Check::Verified => "GST verified",
+        Check::FormatOk => "GST format ok",
+        Check::Failed => "GST did not verify",
+        Check::NoGst => "no GST",
+        Check::Unchecked => "GST not checked",
+        Check::Pending => "in progress",
+    };
+    let rows: Vec<String> = done.iter().rev().take(6).map(|r| format!("• {} ({}), {}", r.firm.as_deref().unwrap_or("?"), r.customer, flag(r))).collect();
+    format!("{} buyers completed KYC, {waiting} part way.\n{}", done.len(), rows.join("\n"))
+}
+
 /// Common commands need no model, so they are instant and free.
 fn fast(text: &str) -> Option<Intent> {
     let words = tokens(text);
@@ -350,6 +447,7 @@ fn fast(text: &str) -> Option<Intent> {
         }
         ["leads"] => Some(Intent::Leads),
         ["campaigns"] => Some(Intent::Campaigns),
+        ["kyc"] | ["kyc", "list"] | ["gst"] => Some(Intent::Kyc),
         ["cancel"] => Some(Intent::Cancel),
         ["help"] | ["start"] => Some(Intent::Help),
         ["confirm", code @ ..] => Some(Intent::Confirm(code.concat())), // speech often yields "1 2 3 4"

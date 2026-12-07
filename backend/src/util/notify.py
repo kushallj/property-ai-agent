@@ -53,6 +53,24 @@ def send_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> bool
         return False
 
 
+def send_whatsapp_image(to: str, url: str, caption: str = "", tenant: "Optional[Tenant]" = None) -> bool:
+    """A photo by its public link. WhatsApp downloads it from there, so it must be https and reachable."""
+    t = _tenant(tenant)
+    sent_log.append((to, f"[image {url}] {caption}"))
+    if not t.whatsapp_ready():
+        logger.info("[WhatsApp not configured for %s] image to %s: %s", t.id, to, url)
+        return False
+    payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "image", "image": {"link": url, "caption": caption[:1024]}}
+    try:
+        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
+                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
+        r.raise_for_status()
+        return True
+    except httpx.HTTPError as exc:
+        logger.error("WhatsApp image for %s to %s failed: %s", t.id, to, exc)
+        return False
+
+
 def send_template(to: str, template_name: str, language: str, body_params: list[str],
                   header_image_url: str | None = None, tenant: "Optional[Tenant]" = None) -> tuple[bool, str | None, int | None, str]:
     """Send an approved WhatsApp template. Returns (ok, message_id, error_code, error_text).
