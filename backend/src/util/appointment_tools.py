@@ -30,19 +30,30 @@ def _calendar_on(tenant_id: str) -> bool:
     return tenant_id == db.DEFAULT_TENANT
 
 
-def _is_free(start: datetime, tenant_id: str, ignore_id: int | None = None, *,
-             use_rust: bool = True) -> tuple[bool, str]:
+def _local_busy(day: datetime, tenant_id: str, ignore_id: int | None = None) -> list[tuple[datetime, datetime]]:
+    occupied = []
+    for appt in db.appointments_between(day.isoformat(), (day + timedelta(days=1)).isoformat(), tenant_id):
+        if appt["id"] != ignore_id:
+            start = parse_ist(appt["start_ist"])
+            occupied.append((start, start + timedelta(minutes=appt["duration_min"])))
+    return occupied
+
+
+def _wall_time(value: datetime) -> str:
+    return value.astimezone(IST).replace(tzinfo=None).isoformat()
+
+
+def _busy_payload(occupied: list[tuple[datetime, datetime]]) -> list[dict]:
+    return [{"start": _wall_time(start), "end": _wall_time(end)} for start, end in occupied]
+
+
+def _is_free(start: datetime, tenant_id: str, ignore_id: int | None = None) -> tuple[bool, str]:
     end = start + timedelta(minutes=VISIT_MINUTES)
     now = now_ist()
     opens = start.replace(hour=OPEN_HOUR, minute=0, second=0, microsecond=0)
     closes = opens.replace(hour=CLOSE_HOUR)
-    occupied = []
-    if start > now and start >= opens and end <= closes:
-        day = opens.replace(hour=0)
-        for appt in db.appointments_between(day.isoformat(), (day + timedelta(days=1)).isoformat(), tenant_id):
-            if appt["id"] != ignore_id:
-                a_start = parse_ist(appt["start_ist"])
-                occupied.append((a_start, a_start + timedelta(minutes=appt["duration_min"])))
+    occupied = (_local_busy(opens.replace(hour=0), tenant_id, ignore_id)
+                if start > now and start >= opens and end <= closes else [])
 
     def baseline() -> str | None:
         if start <= now:
@@ -53,16 +64,10 @@ def _is_free(start: datetime, tenant_id: str, ignore_id: int | None = None, *,
             return "That slot is already booked."
         return None
 
-    if use_rust:
-        def wall_time(value: datetime) -> str:
-            return value.astimezone(IST).replace(tzinfo=None).isoformat()
-
-        payload = {name: wall_time(value) for name, value in
-                   (("start", start), ("end", end), ("now", now), ("opens", opens), ("closes", closes))}
-        payload["occupied"] = [{"start": wall_time(a_start), "end": wall_time(a_end)} for a_start, a_end in occupied]
-        why = property_visits.conflict(tenant_id, "slot", payload, baseline)
-    else:
-        why = baseline()
+    payload = {name: _wall_time(value) for name, value in
+               (("start", start), ("end", end), ("now", now), ("opens", opens), ("closes", closes))}
+    payload["occupied"] = _busy_payload(occupied)
+    why = property_visits.conflict(tenant_id, "slot", payload, baseline)
     if why:
         return False, why
     if _calendar_on(tenant_id):
@@ -77,8 +82,25 @@ def check_availability(date: str, config: RunnableConfig) -> str:
     """List free visit slots (IST) on a date. date: YYYY-MM-DD."""
     tenant_id = _tenant_id(config)
     day = datetime.fromisoformat(date.strip()[:10]).replace(tzinfo=IST)
-    free = [day.replace(hour=h, minute=0).strftime("%H:%M") for h in range(OPEN_HOUR, CLOSE_HOUR)
-            if _is_free(day.replace(hour=h, minute=0), tenant_id, use_rust=False)[0]]
+    opens, closes = day.replace(hour=OPEN_HOUR), day.replace(hour=CLOSE_HOUR)
+    now = now_ist()
+    duration = timedelta(minutes=VISIT_MINUTES)
+    candidates = [day.replace(hour=hour) for hour in range(OPEN_HOUR, CLOSE_HOUR)]
+    candidates = [start for start in candidates if start > now and start + duration <= closes]
+    free = []
+    if candidates:
+        occupied = _local_busy(day, tenant_id)
+        if _calendar_on(tenant_id):
+            occupied.extend(google_calendar.busy_periods(candidates[0], candidates[-1] + duration))
+
+        def baseline() -> list[str]:
+            return [_wall_time(start) for start in candidates
+                    if not any(start < end and busy < start + duration for busy, end in occupied)]
+
+        payload = {"opens": _wall_time(opens), "closes": _wall_time(closes), "now": _wall_time(now),
+                   "duration_minutes": VISIT_MINUTES, "occupied": _busy_payload(occupied)}
+        starts = property_visits.availability(tenant_id, payload, [_wall_time(start) for start in candidates], baseline)
+        free = [start[11:16] for start in starts]
     if not free:
         return f"No free slots on {day.strftime('%a %d %b %Y')}. Suggest another day."
     return f"Free slots on {day.strftime('%a %d %b %Y')} (IST): " + ", ".join(free)

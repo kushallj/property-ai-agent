@@ -231,6 +231,43 @@ def test_pilot_checks_the_visit_day_before_approval_and_slot_again_after_approva
     assert any("That slot is already booked" in str(message) for message in model.seen[-1])
 
 
+def test_slot_suggestions_batch_calendar_reads_and_reuse_snapshot_on_fallback(monkeypatch):
+    from datetime import datetime, timezone
+
+    from src import services
+    from src.util import appointment_tools as visits
+    from src.util.india import IST
+
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    monkeypatch.setenv("PROPERTY_RUST_SHADOW", "default")
+    monkeypatch.setattr(visits, "now_ist", lambda: datetime(2026, 12, 12, 10, tzinfo=IST))
+    db.add_appointment(thread_id="other", customer_name="Existing buyer", listing_id="BLR-101",
+                       start_ist="2026-12-12T11:00:00+05:30", duration_min=45, mode="site")
+    reads = []
+
+    def busy(start, end):
+        reads.append((start.isoformat(), end.isoformat()))
+        return [(datetime(2026, 12, 12, 6, 30, tzinfo=timezone.utc),
+                 datetime(2026, 12, 12, 7, 15, tzinfo=timezone.utc))]
+
+    def unavailable(service, method, path, payload, *, timeout):
+        assert (service, method, timeout) == ("assistant", "POST", 5)
+        assert path == "/v1/default/property/visit-availability"
+        assert payload["occupied"] == [
+            {"start": "2026-12-12T11:00:00", "end": "2026-12-12T11:45:00"},
+            {"start": "2026-12-12T12:00:00", "end": "2026-12-12T12:45:00"},
+        ]
+        return {"starts": ["2026-12-13T10:00:00"]}  # reject a malformed service result
+
+    monkeypatch.setattr(visits.google_calendar, "busy_periods", busy)
+    monkeypatch.setattr(services, "call", unavailable)
+    assert visits.check_availability.invoke({"date": "2026-12-12"}) == (
+        "Free slots on Sat 12 Dec 2026 (IST): 13:00, 14:00, 15:00, 16:00, 17:00, 18:00"
+    )
+    assert reads == [("2026-12-12T11:00:00+05:30", "2026-12-12T18:45:00+05:30")]
+
+
 def test_traces_need_a_key(monkeypatch):
     monkeypatch.setenv("ADMIN_API_KEY", "k")
     c = TestClient(server.app)

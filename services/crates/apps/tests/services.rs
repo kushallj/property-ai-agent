@@ -227,6 +227,7 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         format!("{}/v1/shop/property/shortlists", s.desk),
         format!("{}/v1/shop/property/visit-day", s.desk),
         format!("{}/v1/shop/property/visit-slot", s.desk),
+        format!("{}/v1/shop/property/visit-availability", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -340,6 +341,22 @@ async fn property_visit_checks_enforce_requested_dates_and_local_availability() 
         let body: Value = result.error_for_status().unwrap().json().await.unwrap();
         assert_eq!(body, json!({"conflict":expected}));
     }
+}
+#[tokio::test]
+async fn property_visit_availability_returns_ordered_hourly_starts() {
+    let s = stack().await;
+    let url = format!("{}/v1/shop/property/visit-availability", s.desk);
+    let mut request = json!({
+        "now":"2026-12-12T10:00:00", "opens":"2026-12-12T10:00:00",
+        "closes":"2026-12-12T15:00:00", "duration_minutes":45,
+        "occupied":[{"start":"2026-12-12T11:15:00","end":"2026-12-12T12:00:00"},
+                    {"start":"2026-12-12T13:45:00","end":"2026-12-12T14:45:00"}]
+    });
+    let response = s.post(url.clone(), request.clone()).await;
+    let body: Value = response.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(body, json!({"starts":["2026-12-12T12:00:00","2026-12-12T13:00:00"]}));
+    request["duration_minutes"] = json!(0);
+    assert_eq!(s.post(url, request).await.status().as_u16(), 400);
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

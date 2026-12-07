@@ -61,9 +61,11 @@ opt-outs, scheduling, delivery and the sent-history ledger.
 Property visit checks use the same rollout flags. Rust validates the proposed
 weekday or tomorrow before broker approval, then checks opening hours and
 local appointment overlaps when an approved booking or reschedule executes.
-Shadow mode compares decisions, and service errors fall back to Python.
-Slot suggestions, Google Calendar checks and writes, broker approval,
-appointment storage, and cancellation still run in the existing backend.
+Rust also suggests available slots from a single read of local appointments and
+the Google Calendar busy windows for the requested day. Shadow mode compares
+decisions and slot lists, and service errors fall back to Python using the same
+calendar snapshot. The existing backend still owns Google Calendar API calls,
+broker approval, appointment storage, and cancellation.
 
 Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 

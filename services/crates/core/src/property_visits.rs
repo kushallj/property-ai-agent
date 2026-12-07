@@ -1,5 +1,5 @@
 //! Property visit checks. Approvals and calendar writes belong to the caller.
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 use serde::Deserialize;
 
 const DAYS: [&str; 7] = [
@@ -83,9 +83,52 @@ pub fn slot_conflict(slot: Slot) -> Option<String> {
     if slot
         .occupied
         .iter()
-        .any(|busy| slot.start < busy.end && busy.start < slot.end)
+        .any(|busy| overlaps(slot.start, slot.end, busy))
     {
         return Some("That slot is already booked.".into());
     }
     None
+}
+
+#[derive(Deserialize)]
+pub struct Availability {
+    pub now: NaiveDateTime,
+    pub opens: NaiveDateTime,
+    pub closes: NaiveDateTime,
+    pub duration_minutes: u32,
+    pub occupied: Vec<Interval>,
+}
+
+pub fn available_slots(day: Availability) -> crate::Result<Vec<NaiveDateTime>> {
+    if day.opens.date() != day.closes.date()
+        || day.opens >= day.closes
+        || !(1..=1_440).contains(&day.duration_minutes)
+    {
+        return Err(crate::Error::Invalid(
+            "Invalid visit availability window.".into(),
+        ));
+    }
+    let duration = TimeDelta::minutes(i64::from(day.duration_minutes));
+    let mut free = Vec::new();
+    let mut start = day.opens;
+    while start < day.closes {
+        let Some(end) = start.checked_add_signed(duration) else {
+            break;
+        };
+        if end > day.closes {
+            break;
+        }
+        if start > day.now && !day.occupied.iter().any(|busy| overlaps(start, end, busy)) {
+            free.push(start);
+        }
+        let Some(next) = start.checked_add_signed(TimeDelta::hours(1)) else {
+            break;
+        };
+        start = next;
+    }
+    Ok(free)
+}
+
+fn overlaps(start: NaiveDateTime, end: NaiveDateTime, busy: &Interval) -> bool {
+    start < busy.end && busy.start < end
 }

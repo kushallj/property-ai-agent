@@ -193,6 +193,7 @@ pub fn assistant(d: Desk, token: String) -> Router {
         .route("/v1/{t}/property/shortlists", post(property_shortlists))
         .route("/v1/{t}/property/visit-day", post(property_visit_day))
         .route("/v1/{t}/property/visit-slot", post(property_visit_slot))
+        .route("/v1/{t}/property/visit-availability", post(property_visit_availability))
         .route("/v1/{t}/pair", post(pair).delete(unpair))
         .route("/v1/{t}/kyc", get(kyc_list))
         .route("/v1/{t}/kyc/{customer}", delete(kyc_delete))
@@ -237,6 +238,14 @@ async fn property_visit_slot(
 ) -> Out<Value> {
     Tenant::parse(&t)?;
     Ok(Json(json!({"conflict": property_visits::slot_conflict(slot)})))
+}
+
+async fn property_visit_availability(
+    Path(t): Path<String>,
+    Json(day): Json<property_visits::Availability>,
+) -> Out<Value> {
+    Tenant::parse(&t)?;
+    Ok(Json(json!({"starts": property_visits::available_slots(day)?})))
 }
 
 async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
