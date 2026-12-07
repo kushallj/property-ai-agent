@@ -206,11 +206,12 @@ impl Knowledge {
 
     /// Product names in the shop's price list, in their own spelling, each once.
     pub fn products(&self, t: &Tenant) -> Result<Vec<String>> {
-        let mut out: Vec<String> = vec![];
+        let mut out = vec![];
+        let mut seen = std::collections::HashSet::new();
         for c in &self.index(t)?.chunks {
             let hit = Hit { doc_id: c.doc_id.clone(), title: c.title.clone(), text: c.text.clone() };
             if let Some(name) = crate::contract::product_name(&hit)
-                && !out.iter().any(|o| o.to_lowercase() == name.to_lowercase())
+                && seen.insert(crate::media::slug(&name))
             {
                 out.push(name);
             }

@@ -69,7 +69,15 @@ services:
         sync: false
       - key: R2_PUBLIC_URL
         sync: false              # the bucket's public address, e.g. https://pub-xxxx.r2.dev
+      # GST portal checks for buyer KYC, from a paid GST verification service. Without them, GST numbers
+      # get the free offline check only. The URL must be https and contain {gstin}.
+      - key: GST_VERIFY_URL
+        sync: false
+      - key: GST_VERIFY_KEY
+        sync: false
+      - key: GST_VERIFY_HEADER
+        sync: false              # optional; default Authorization (sent as Bearer <key>)
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CORS_ORIGINS
-        value: https://property-demo-rho.vercel.app   # sites whose pages may call this API (comma-separated)
+        value: https://property-demo-rho.vercel.app,https://garments-demo-one.vercel.app   # demo pages that may call this API (comma-separated)

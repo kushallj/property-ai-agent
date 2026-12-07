@@ -148,8 +148,9 @@ impl<N: Blobs, O: Blobs> Blobs for Moved<N, O> {
         self.new.put(key, bytes, content_type).await
     }
     async fn delete(&self, key: &str) -> Result<()> {
-        self.old.delete(key).await?;
-        self.new.delete(key).await
+        let old = self.old.delete(key).await;
+        let new = self.new.delete(key).await;
+        old.and(new)
     }
     fn url(&self, key: &str) -> String {
         self.new.url(key)

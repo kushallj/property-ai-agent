@@ -30,6 +30,16 @@ def test_upload_sends_the_file_itself_to_the_service(client):
     assert (service, method, path, body) == ("knowledge", "POST", "/v1/default/photos/Cotton%20kurti", (b"\xff\xd8jpegbytes", "image/jpeg"))
 
 
+@pytest.mark.parametrize("encoded", ["Cotton%20kurti", "Kurti%20%2F%20dupatta"])
+def test_photo_upload_and_delete_keep_the_product_in_one_segment(client, encoded):
+    assert client.post(f"/photos/{encoded}", content=b"image", headers=H).status_code == 200
+    assert client.delete(f"/photos/{encoded}", headers=H).status_code == 200
+    path = f"/v1/default/photos/{encoded}"
+    assert [call[:3] for call in client.calls] == [
+        ("knowledge", "POST", path), ("knowledge", "DELETE", path),
+    ]
+
+
 def test_upload_limits(client):
     assert client.post("/photos/x", content=b"", headers=H).status_code == 400
     assert client.post("/photos/x", content=b"0" * 15_000_001, headers=H).status_code == 413

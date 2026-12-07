@@ -14,7 +14,9 @@ Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /ap
 Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
 """
 import asyncio
+import csv
 import hashlib
+import io
 import hmac
 import logging
 import os
@@ -168,7 +170,8 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     if t.uses_services:
         db.add_usage(t.id, "ai_turns")
         started = time.monotonic()
-        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8))
+        customer = lead.get("phone") or lead.get("name") or "website"
+        r = services.turn("customer", t.id, customer, text, message_id or secrets.token_hex(8))
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
                    "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
@@ -180,7 +183,14 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                 notify_broker(f"A customer asked for a photo but WhatsApp didn't deliver it ({', '.join(failed)}). "
                               f"Please send it yourself: {lead.get('name') or ''} {lead.get('phone') or ''}", t)
         if r["needs_human"]:
-            notify_broker(f"New enquiry needs you: {lead.get('name') or ''} {lead.get('phone') or ''}\n{text[:300]}", t)
+            who = f"{lead.get('name') or ''} {lead.get('phone') or ''}".strip()
+            delivered = notify_broker(f"{r['owner_note']}\n{who}" if r.get("owner_note") else f"New enquiry needs you: {who}\n{text[:300]}", t)
+            if delivered and (completion_id := r.get("kyc_completion_id")):
+                try:
+                    services.call("assistant", "POST", f"/v1/{t.id}/kyc-completion/ack",
+                                  {"customer": customer, "request_id": completion_id}, timeout=5)
+                except services.ServiceError:
+                    logger.warning("Could not acknowledge the KYC owner note for tenant %s", t.id)
         return {"reply": r["text"], "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": r["needs_human"], "media": r.get("media") or []}
     with _locks[thread_id]:
@@ -499,7 +509,7 @@ def list_photos(t: Tenant = Depends(current_tenant)):
     return services.call("knowledge", "GET", f"/v1/{t.id}/photos")
 
 
-@protected.post("/photos/{product}")
+@protected.post("/photos/{product:path}")
 async def upload_photo(product: str, request: Request, t: Tenant = Depends(current_tenant)):
     """Send the image file itself as the request body. It is shrunk before it is stored."""
     body = bytearray()
@@ -514,7 +524,7 @@ async def upload_photo(product: str, request: Request, t: Tenant = Depends(curre
                                    (bytes(body), request.headers.get("content-type") or "application/octet-stream"), timeout=120)
 
 
-@protected.delete("/photos/{product}")
+@protected.delete("/photos/{product:path}")
 def delete_photo(product: str, t: Tenant = Depends(current_tenant)):
     return services.call("knowledge", "DELETE", f"/v1/{t.id}/photos/{quote(product, safe='')}")
 
@@ -535,6 +545,34 @@ def media(tenant_id: str, name: str):
     if r.status_code != 200:
         raise HTTPException(404)
     return Response(r.content, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+KYC_COLUMNS = ("customer", "firm", "gstin", "state", "check", "name_mismatch", "legal_name", "address", "city", "transport", "step", "updated")
+
+
+@protected.get("/kyc")
+def kyc_list(t: Tenant = Depends(current_tenant)):
+    """Buyers' GST and firm details, newest first. Only this shop's key can read them."""
+    return services.call("assistant", "GET", f"/v1/{t.id}/kyc")
+
+
+@protected.get("/kyc.csv")
+def kyc_csv(t: Tenant = Depends(current_tenant)):
+    rows = services.call("assistant", "GET", f"/v1/{t.id}/kyc")
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(KYC_COLUMNS)
+    for r in rows:
+        row = {**r, "legal_name": (r.get("registration") or {}).get("legal_name", ""), "name_mismatch": "yes" if r.get("name_mismatch") else "no"}
+        # a leading = + - or @ would run as a formula when the file is opened in Excel
+        w.writerow([("'" + v if v and v[0] in "=+-@" else v) for v in (str(row.get(c) or "") for c in KYC_COLUMNS)])
+    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=buyer-kyc.csv"})
+
+
+@protected.delete("/kyc/{customer}")
+def kyc_delete(customer: str, t: Tenant = Depends(current_tenant)):
+    """Delete one buyer's details, for example when they ask."""
+    return services.call("assistant", "DELETE", f"/v1/{t.id}/kyc/{quote(customer, safe='')}")
 
 
 @protected.get("/tasks")

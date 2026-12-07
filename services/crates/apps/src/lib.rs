@@ -50,7 +50,7 @@ pub fn knowledge(shelf: Shelf, token: String) -> Router {
         .route("/v1/{t}/docs/{id}", delete(drop_doc))
         .route("/v1/{t}/search", post(search))
         .route("/v1/{t}/photos", get(list_photos))
-        .route("/v1/{t}/photos/find", post(find_photos))
+        .route("/v1/{t}/photo-search", post(find_photos))
         .route("/v1/{t}/photos/{product}", post(put_photo).delete(drop_photo))
         .route("/v1/media/{t}/{name}", get(media));
     secured(
@@ -164,6 +164,7 @@ async fn plan(State(b): State<Board>, Path(t): Path<String>) -> Out<Plan> {
 #[derive(Clone)]
 pub struct Desk {
     pub assistant: Arc<Assistant>,
+    pub kyc: Arc<biz_core::kyc::Kyc>,
     pub pairing: Arc<Pairing>,
     pub stt: Option<Endpoint>,
 }
@@ -178,6 +179,9 @@ pub fn assistant(d: Desk, token: String) -> Router {
         .route("/v1/{t}/owner", post(owner))
         .route("/v1/{t}/customer", post(customer))
         .route("/v1/{t}/pair", post(pair).delete(unpair))
+        .route("/v1/{t}/kyc", get(kyc_list))
+        .route("/v1/{t}/kyc-completion/ack", post(kyc_ack))
+        .route("/v1/{t}/kyc/{customer}", delete(kyc_delete))
         .route("/v1/transcribe", post(transcribe));
     secured(
         routes.layer(DefaultBodyLimit::max(5_000_000)).with_state(d),
@@ -197,6 +201,26 @@ async fn customer(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Tu
             .customer(&Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
             .await?,
     ))
+}
+#[derive(Deserialize)]
+struct KycAck {
+    customer: String,
+    request_id: String,
+}
+
+async fn kyc_ack(State(d): State<Desk>, Path(t): Path<String>, Json(ack): Json<KycAck>) -> Out<Value> {
+    d.kyc.acknowledge(&Tenant::parse(&t)?, &ack.customer, &ack.request_id)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn kyc_list(State(d): State<Desk>, Path(t): Path<String>) -> Out<Vec<biz_core::kyc::Record>> {
+    let mut all = d.kyc.list(&Tenant::parse(&t)?)?;
+    all.sort_by(|a, b| b.updated.cmp(&a.updated));
+    Ok(Json(all))
+}
+async fn kyc_delete(State(d): State<Desk>, Path((t, customer)): Path<(String, String)>) -> Out<Value> {
+    d.kyc.delete(&Tenant::parse(&t)?, &customer)?;
+    Ok(Json(json!({"deleted": customer})))
 }
 async fn pair(State(d): State<Desk>, Path(t): Path<String>) -> Out<Value> {
     Ok(Json(json!({"code": d.pairing.code(&Tenant::parse(&t)?)?})))

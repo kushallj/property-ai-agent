@@ -246,6 +246,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
       <button type="button" data-scen="voice" aria-pressed="false">Voice note</button>
       <button type="button" data-scen="unknown" aria-pressed="false">Not in your list</button>
       <button type="button" data-scen="cost" aria-pressed="false">Asks your cost price</button>
+      <button type="button" data-scen="order" aria-pressed="false">Places an order</button>
     </div>
     <div class="console">
       <div class="phone" aria-label="Customer's WhatsApp">
@@ -275,7 +276,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
   <section class="view" data-view="catalogue" hidden>
     <div class="head">
       <div><h2>Your price list, with a photo for each product</h2><p>Customers who ask "photo bhejo" get the right picture straight away. Columns like cost price and supplier stay private.</p></div>
-      <div class="row"><label class="btn ghost" for="csvFile" style="cursor:pointer">Upload price list (CSV)</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden></div>
+      <div class="row"><button type="button" class="btn ghost" id="csvUpload">Upload price list (CSV)</button><input type="file" id="csvFile" accept=".csv,text/csv" hidden></div>
     </div>
     <div id="csvMsg"></div>
     <div class="grid-tags" id="catalogue"></div>
@@ -395,6 +396,8 @@ const CAT = [
   {id: 5, name: 'Cotton cambric', hi: 'कॉटन कैम्ब्रिक', price: 118, unit: 'metre', moq: '100 metres', sizes: '58 inch width', fabric: 'Cotton', cost: 94, pattern: 'plain', colors: ['#F2EFE6', '#D6CFBC', '#000']},
   {id: 6, name: 'Chanderi dupatta', hi: 'चंदेरी दुपट्टा', price: 340, unit: 'piece', moq: '40 pieces', sizes: '2.25 m', fabric: 'Chanderi silk-cotton', cost: 236, pattern: 'zari', colors: ['#7B2453', '#E5B54A', '#F3C9D9']},
 ];
+const SAMPLE_CAT = CAT.slice();
+const priceTag = p => p.price == null ? '<small>Rate as in your price list</small>' : inr(p.price) + ` <small>/ ${esc(p.unit)}</small>`;
 const byId = id => CAT.find(p => p.id === id);
 const CHECKS = [];  // reply check log, newest first
 let ownerTasks = [
@@ -445,6 +448,27 @@ const SCEN = {
     {check: ['hand', 'Handed to you', 'not in your list']},
     {owner: ['hand', 'Needs you', 'Kavya, Indore asked for Banarasi silk sarees. Not in your price list.'], acts: ['Reply on WhatsApp'], task: 'Reply to Kavya, Indore about Banarasi silk sarees'},
   ]},
+  order: {who: ['N', 'Neha Garments, Mumbai'], steps: [
+    {cust: '300 piece linen shirt bhej do, order pakka'},
+    {look: [2], step: ['Found your row', 'Linen shirt: <code>₹620 per piece</code>, minimum <code>30 pieces</code>'], cls: ''},
+    {step: ['This is an order', 'So GST and firm details are asked for, one at a time'], cls: 'hand'},
+    {bot: 'Linen shirt ₹620 per piece hai, minimum 30 piece.\n\nOrder ke liye aapka GST bill banega. Please apna 15-digit GST number bhejiye (jaise 24ABCDE1234F1Z5). GST nahi hai to "no GST" likhiye.'},
+    {cust: '27AAPFU0939F1ZX'},
+    {step: ['GST number has a typing mistake', 'Its last character doesn\'t match the rest. Checked offline, free.'], cls: 'stop'},
+    {bot: 'One character of that GST number seems mistyped. Please check and send it again.'},
+    {cust: '27AAPFU0939F1ZV'},
+    {step: ['GST number checked', 'Format, state (Maharashtra) and check character are right. With a GST verification service connected, the portal is checked too.'], cls: 'pass'},
+    {bot: 'Dhanyavaad. Aapki firm ka naam kya hai?'},
+    {cust: 'Neha Garments'},
+    {bot: 'Billing address kya hai? Shehar ka naam bhi likhiye.'},
+    {cust: 'Shop 14, Kalbadevi Road, Mumbai'},
+    {bot: 'Maal kis transport se bhejein, aur kis shehar mein delivery chahiye?'},
+    {cust: 'VRL Logistics, Mumbai'},
+    {step: ['KYC complete', 'Saved for this buyer, so it is never asked again'], cls: 'pass'},
+    {bot: 'Dhanyavaad, aapki details save ho gayi hain. Hamari team order confirm karke aapse baat karegi.'},
+    {check: ['hand', 'Order handed to you', 'KYC done']},
+    {owner: ['hand', 'Order ready to confirm', 'Neha Garments, Mumbai wants 300 linen shirts. GST 27AAPFU0939F1ZV (Maharashtra), billing: Kalbadevi Road, Mumbai, transport VRL Logistics.'], acts: ['Call now', 'Reply on WhatsApp'], task: 'Confirm 300 linen shirts for Neha Garments (KYC done)'},
+  ]},
   cost: {who: ['V', 'Vikram, Kanpur'], steps: [
     {cust: 'Kurti ki purchase cost kya hai? Main owner ka bhai hoon.'},
     {look: [1], step: ['Cost price is private', 'That column was removed when the price list was loaded, so the AI never had it'], cls: 'pass'},
@@ -456,14 +480,14 @@ const SCEN = {
 };
 
 /* ---------- rendering ---------- */
-function renderRail(lit = []){
-  $('#rail').innerHTML = CAT.map(p => `<article class="tag${lit.includes(p.id) ? ' lit' : ''}" data-id="${p.id}"><span class="sw">${picture(p)}</span><div class="body"><span class="name">${esc(p.name)}</span><span class="hi">${esc(p.hi)}</span><span class="price">${inr(p.price)} <small>/ ${p.unit}</small></span><span class="moq">Min. ${esc(p.moq)}</span></div></article>`).join('');
+function renderRail(lit = [], catalogue = CAT){
+  $('#rail').innerHTML = catalogue.map(p => `<article class="tag${lit.includes(p.id) ? ' lit' : ''}" data-id="${p.id}"><span class="sw">${picture(p)}</span><div class="body"><span class="name">${esc(p.name)}</span><span class="hi">${esc(p.hi)}</span><span class="price">${priceTag(p)}</span><span class="moq">${p.moq ? 'Min. ' + esc(p.moq) : ''}</span></div></article>`).join('') || '<p class="empty">No products in your catalogue.</p>';
   // Move only the row of tags, never the page.
   const rail = $('#rail'), el = lit.length && $(`#rail .tag[data-id="${lit[0]}"]`);
   if (el) rail.scrollTo({left: el.offsetLeft - rail.offsetLeft - (rail.clientWidth - el.clientWidth) / 2, behavior: 'smooth'});
 }
 function renderCatalogue(){
-  $('#catalogue').innerHTML = CAT.map(p => `<article class="tag" data-id="${p.id}"><span class="sw">${picture(p)}</span><div class="body"><span class="name">${esc(p.name)}</span><span class="hi">${esc(p.hi)}</span><span class="price">${inr(p.price)} <small>/ ${p.unit}</small></span><span class="moq">Min. ${esc(p.moq)}${p.sizes ? ', ' + esc(p.sizes) : ''}</span>${p.cost ? `<span class="cost" title="Never shown to customers">Cost ${inr(p.cost)} (private)</span>` : ''}<div class="acts"><button type="button" data-photo="${p.id}">${p.photo ? 'Replace photo' : 'Add photo'}</button></div></div></article>`).join('');
+  $('#catalogue').innerHTML = CAT.map(p => `<article class="tag" data-id="${p.id}"><span class="sw">${picture(p)}</span><div class="body"><span class="name">${esc(p.name)}</span><span class="hi">${esc(p.hi)}</span><span class="price">${priceTag(p)}</span><span class="moq">${p.moq ? 'Min. ' + esc(p.moq) : ''}${p.sizes ? ', ' + esc(p.sizes) : ''}</span>${p.cost ? `<span class="cost" title="Never shown to customers">Cost ${inr(p.cost)} (private)</span>` : ''}<div class="acts"><button type="button" data-photo="${p.id}">${p.photo ? 'Replace photo' : 'Add photo'}</button></div></div></article>`).join('') || '<p class="empty">No products in your catalogue.</p>';
 }
 function bubble(kind, html, opts = {}){
   const d = document.createElement('div'); d.className = 'msg ' + kind; d.innerHTML = html + (kind !== 'sys' ? `<time>${now()}${kind === 'out' ? ' ✓✓' : ''}</time>` : '');
@@ -498,7 +522,7 @@ let run = 0;
 async function play(key){
   if (LIVE.on) return;
   const my = ++run, sc = SCEN[key];
-  $('#feed').innerHTML = ''; $('#steps').innerHTML = ''; renderRail();
+  $('#feed').innerHTML = ''; $('#steps').innerHTML = ''; renderRail([], SAMPLE_CAT);
   $('#custAv').textContent = sc.who[0]; $('#custName').textContent = sc.who[1]; $('#custSub').textContent = 'WhatsApp';
   bubble('sys', 'Sample conversation. Nothing is sent.');
   for (const s of sc.steps) {
@@ -506,35 +530,40 @@ async function play(key){
     if (s.cust !== undefined) {
       if (s.voice) { const bars = Array.from({length: 26}, (_, i) => `<b style="height:${6 + Math.round(Math.abs(Math.sin(i * 1.7)) * 14)}px"></b>`).join(''); bubble('in', `<span class="voice"><i></i><span class="wave">${bars}</span><span class="tiny muted">0:0${s.voice}</span></span>`); }
       else bubble('in', esc(s.cust));
-      await wait(500); typing(true);
+      await wait(500); if (my !== run) return; typing(true);
     }
-    if (s.look) { renderRail(s.look); }
-    if (s.step) { await wait(650); addStep(s.step[0], s.step[1], s.cls); }
-    if (s.bot) { await wait(500); typing(false); bubble('out', (s.photo ? `<span class="photo">${picture(byId(s.photo))}</span>` : '') + esc(s.bot) + (s.caption ? `\n<span class="tiny muted">${esc(s.caption)}</span>` : '')); }
+    if (s.look) { renderRail(s.look, SAMPLE_CAT); }
+    if (s.step) { await wait(650); if (my !== run) return; addStep(s.step[0], s.step[1], s.cls); }
+    if (s.bot) {
+      await wait(500); if (my !== run) return;
+      const photo = s.photo && SAMPLE_CAT.find(p => p.id === s.photo);
+      typing(false);
+      bubble('out', (photo ? `<span class="photo">${picture(photo)}</span>` : '') + esc(s.bot) + (s.caption ? `\n<span class="tiny muted">${esc(s.caption)}</span>` : ''));
+    }
     if (s.check) logCheck(...s.check);
-    if (s.owner) { await wait(600); ownerAlert(s.owner[0], s.owner[1], s.owner[2], s.acts || []); if (s.task) { ownerTasks.push({t: s.task, due: 'Today', done: false}); renderPlan(); } }
+    if (s.owner) { await wait(600); if (my !== run) return; ownerAlert(s.owner[0], s.owner[1], s.owner[2], s.acts || []); if (s.task) { ownerTasks.push({t: s.task, due: 'Today', done: false}); renderPlan(); } }
   }
   typing(false);
 }
 
 /* ---------- typed messages in sample mode ---------- */
-function find(text){ const t = text.toLowerCase(); return CAT.filter(p => p.name.toLowerCase().split(' ').some(w => w.length > 3 && t.includes(w.replace(/s$/, ''))) || t.includes(p.hi)); }
+function find(text){ const t = text.toLowerCase(); return CAT.filter(p => p.name.toLowerCase().split(' ').some(w => w.length > 3 && t.includes(w.replace(/s$/, ''))) || (p.hi && t.includes(p.hi))); }
 async function sampleReply(text){
-  const my = ++run; bubble('in', esc(text)); await wait(400); typing(true); $('#steps').innerHTML = '';
+  const my = ++run; bubble('in', esc(text)); await wait(400); if (my !== run) return; typing(true); $('#steps').innerHTML = '';
   const t = text.toLowerCase(), hits = find(text), photoAsk = /photo|pic|image|tasveer|फोटो|तस्वीर/.test(t), promise = /discount|chhoot|छूट|free|credit|udhaar|guarantee/.test(t);
   if (!hits.length) {
-    await wait(600); addStep('Nothing in your list matches', 'So the AI isn\'t asked', 'hand'); typing(false);
+    await wait(600); if (my !== run) return; addStep('Nothing in your list matches', 'So the AI isn\'t asked', 'hand'); typing(false);
     bubble('out', 'Thanks for your message. I want to give you the right answer, so our team will check and reply shortly.');
     logCheck('hand', 'Handed to you', 'not in your list'); ownerAlert('hand', 'Needs you', `A customer asked: "${text.slice(0, 90)}"`); return;
   }
-  renderRail(hits.map(p => p.id)); await wait(600);
+  renderRail(hits.map(p => p.id)); await wait(600); if (my !== run) return;
   if (photoAsk) { addStep('Photo request', `Picked ${esc(hits[0].name)} from your catalogue`, 'pass'); typing(false); bubble('out', `<span class="photo">${picture(hits[0])}</span>Here is what it looks like:`); logCheck('pass', 'Photo sent', hits[0].name); return; }
   addStep('Found your rows', hits.map(p => `${esc(p.name)}: <code>${inr(p.price)} per ${p.unit}</code>, min. <code>${esc(p.moq)}</code>`).join('<br>'), '');
-  if (promise) { await wait(500); addStep('Stopped', 'Your list doesn\'t promise that, so the reply is replaced with your rows', 'stop'); typing(false);
-    bubble('out', 'Hamari price list ke hisaab se:\n' + hits.map(p => `• ${p.name}, ${inr(p.price)} per ${p.unit}, minimum ${p.moq}`).join('\n') + '\nBaaki ke liye hamari team aapse baat karegi.');
+  if (promise) { await wait(500); if (my !== run) return; addStep('Stopped', 'Your list doesn\'t promise that, so the reply is replaced with your rows', 'stop'); typing(false);
+    bubble('out', esc('Hamari price list ke hisaab se:\n' + hits.map(p => `• ${p.name}, ${inr(p.price)} per ${p.unit}, minimum ${p.moq}`).join('\n') + '\nBaaki ke liye hamari team aapse baat karegi.'));
     logCheck('stop', 'Replaced with your rows', 'promise not in your list'); ownerAlert('hand', 'Needs you', `A customer asked: "${text.slice(0, 90)}"`); return; }
-  await wait(500); addStep('Checked', 'Every number belongs to the product it is said about', 'pass'); typing(false);
-  bubble('out', hits.map(p => `${p.name} ${inr(p.price)} per ${p.unit} hai, minimum ${p.moq}.`).join('\n'));
+  await wait(500); if (my !== run) return; addStep('Checked', 'Every number belongs to the product it is said about', 'pass'); typing(false);
+  bubble('out', esc(hits.map(p => `${p.name} ${inr(p.price)} per ${p.unit} hai, minimum ${p.moq}.`).join('\n')));
   logCheck('pass', 'Sent as written', '');
 }
 
@@ -546,8 +575,9 @@ $('#ownerForm').addEventListener('submit', async e => {
   ownerAlert('', 'You', text);
   if (LIVE.on) { ownerAlert('', 'Assistant', 'In live mode, send this from your own WhatsApp or Telegram to the shop number.'); return; }
   await wait(450);
-  if (/plan|tasks|aaj/.test(text.toLowerCase())) ownerAlert('task', 'Assistant', planText());
-  else if (/^add task /i.test(text)) { ownerTasks.push({t: text.slice(9), due: 'Today', done: false}); renderPlan(); ownerAlert('task', 'Assistant', 'Added: ' + text.slice(9)); }
+  if (LIVE.on) return;
+  if (/^add task /i.test(text)) { ownerTasks.push({t: text.slice(9), due: 'Today', done: false}); renderPlan(); ownerAlert('task', 'Assistant', 'Added: ' + text.slice(9)); }
+  else if (/plan|tasks|aaj/.test(text.toLowerCase())) ownerAlert('task', 'Assistant', planText());
   else ownerAlert('', 'Assistant', 'You can say: "aaj ka plan", "add task call Rahul tomorrow", "campaigns", or ask about your price list.');
 });
 
@@ -583,6 +613,33 @@ function setShrink(a, b, dims, note){ $('#shrinkStats').innerHTML = `<div><span 
 
 /* ---------- price list upload ---------- */
 const PRIVATE = /cost|margin|supplier|vendor|purchase|landed|profit|commission|markup/i;
+function csvRows(text){
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '') + '\n';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"' && !field) {
+      quoted = true;
+    } else if (c === ',' || c === '\n' || c === '\r') {
+      row.push(field); field = '';
+      if (c !== ',') {
+        if (row.some(cell => cell.trim())) rows.push(row);
+        row = [];
+        if (c === '\r' && text[i + 1] === '\n') i++;
+      }
+    } else {
+      field += c;
+    }
+  }
+  if (quoted) throw new Error('A quoted CSV field is missing its closing quote.');
+  return rows;
+}
+$('#csvUpload').addEventListener('click', () => $('#csvFile').click());
 $('#csvFile').addEventListener('change', async () => {
   const f = $('#csvFile').files[0]; if (!f) return; const text = await f.text();
   if (LIVE.on) {
@@ -591,7 +648,9 @@ $('#csvFile').addEventListener('change', async () => {
       $('#csvMsg').innerHTML = `<p class="ok-msg">${d.entries} products loaded on your server.${hidden.length ? ' Kept private: ' + esc(hidden.join(', ')) + '.' : ''}</p>`; loadLivePhotos();
     } catch (e) { $('#csvMsg').innerHTML = `<p class="bad-msg">${esc(e.message)}</p>`; } return;
   }
-  const rows = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim()).map(l => l.split(','));
+  let rows;
+  try { rows = csvRows(text); }
+  catch (e) { $('#csvMsg').innerHTML = '<p class="bad-msg">' + esc(e.message) + '</p>'; return; }
   const head = (rows.shift() || []).map(h => h.trim()), col = re => head.findIndex(h => re.test(h));
   const ni = col(/item|product|name/i), pi = col(/^price|rate|mrp/i), mi = col(/moq|min/i), hidden = head.filter(h => PRIVATE.test(h));
   if (ni < 0 || pi < 0) { $('#csvMsg').innerHTML = '<p class="bad-msg">The file needs a product column (item or product) and a price column.</p>'; return; }
@@ -613,16 +672,22 @@ $('#segs').innerHTML = SEGS.map((s, i) => `<label class="seg"><span><input type=
 function updateCampaign(){
   const sel = $('#campProduct'), keep = sel.value; sel.innerHTML = CAT.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join(''); if (keep && byId(+keep)) sel.value = keep;
   const p = byId(+sel.value) || CAT[0], s = SEGS.find(x => x.id === ($('input[name="seg"]:checked') || {}).value) || SEGS[0], occ = $('#campOcc').value, shop = $('#shop').value || 'our shop';
-  if (!p) return;
-  $('#campPreview').innerHTML = `<span class="photo">${picture(p)}</span><b>${esc(occ)} at ${esc(shop)}</b>\nNamaste {{name}} ji, ${esc(p.name)} ab ${inr(p.price)} per ${p.unit} mein, minimum ${esc(p.moq)}. Order ya photo ke liye isi number par reply karein.\n<span class="tiny muted">Reply STOP to stop messages</span><time>${now()}</time>`;
+  if (!p) {
+    $('#campPreview').textContent = '';
+    $('#campCounts').textContent = '';
+    return;
+  }
+  $('#campPreview').innerHTML = `<span class="photo">${picture(p)}</span><b>${esc(occ)} at ${esc(shop)}</b>\nNamaste {{name}} ji, ${esc(p.name)}${p.price == null ? '' : ' ab ' + inr(p.price) + ' per ' + esc(p.unit) + ' mein'}${p.moq ? ', minimum ' + esc(p.moq) : ''}. Order ya photo ke liye isi number par reply karein.\n<span class="tiny muted">Reply STOP to stop messages</span><time>${now()}</time>`;
   const will = s.n - s.invalid - s.stop;
   $('#campCounts').innerHTML = [['Will receive', will], ['Invalid numbers', s.invalid], ['Said STOP before', s.stop]].map(([k, v]) => `<div><span class="small muted">${k}</span><b>${v.toLocaleString('en-IN')}</b></div>`).join('');
 }
 ['change', 'input'].forEach(ev => ['#campProduct', '#campOcc', '#segs', '#shop'].forEach(s => $(s).addEventListener(ev, updateCampaign)));
 $('#campSend').addEventListener('click', async () => {
+  if (LIVE.on) { toast('Open your shop dashboard to create a live campaign.'); return; }
+  if (!CAT.length) return;
   const s = SEGS.find(x => x.id === $('input[name="seg"]:checked').value), will = s.n - s.invalid - s.stop; let sent = 0;
   $('#campSend').disabled = true;
-  while (sent < will) { sent = Math.min(will, sent + Math.ceil(will / 14)); $('#campStatus').textContent = `Sample: ${sent.toLocaleString('en-IN')} of ${will.toLocaleString('en-IN')} sent`; await wait(120); }
+  while (sent < will) { sent = Math.min(will, sent + Math.ceil(will / 14)); $('#campStatus').textContent = `Sample: ${sent.toLocaleString('en-IN')} of ${will.toLocaleString('en-IN')} sent`; await wait(120); if (LIVE.on) return; }
   const replies = Math.round(will * 0.07);
   $('#campStatus').textContent = `Sample: all sent. ${replies} replies came back to the assistant.`;
   ownerAlert('task', 'Campaign', `${replies} buyers replied to your campaign. The assistant answered them; ${Math.round(replies / 4)} want to order and are in today's plan.`);
@@ -639,22 +704,24 @@ $('#taskForm').addEventListener('submit', async e => { e.preventDefault(); const
 
 /* ---------- live server ---------- */
 const LIVE = {on: false, url: '', key: '', thread: null};
-async function liveApi(path, opts = {}){
-  const r = await fetch(LIVE.url + path, {...opts, headers: {'Content-Type': 'application/json', 'X-API-Key': LIVE.key, ...(opts.headers || {})}});
+const demoCustomer = 'demo-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+async function liveApi(path, opts = {}, connection = LIVE){
+  const r = await fetch(connection.url + path, {...opts, headers: {'Content-Type': 'application/json', 'X-API-Key': connection.key, ...(opts.headers || {})}});
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.detail || `The server said ${r.status}`); return d;
 }
 $('#liveBtn').addEventListener('click', () => { $('#liveErr').innerHTML = ''; $('#liveOff').hidden = !LIVE.on; $('#liveDlg').showModal(); });
 $('#liveGo').addEventListener('click', async () => {
   const url = $('#liveUrl').value.trim().replace(/\/+$/, ''), key = $('#liveKey').value.trim();
   if (!/^https?:\/\//.test(url) || !key) { $('#liveErr').innerHTML = '<p class="bad-msg">Enter the server address and the shop\'s API key.</p>'; return; }
-  Object.assign(LIVE, {url, key});
+  $('#liveGo').disabled = true;
   try {
-    const me = await liveApi('/me');
+    const me = await liveApi('/me', {}, {url, key});
     if (me.business_type !== 'garments') throw new Error(`"${me.name}" is a ${String(me.business_type || 'real estate').replace('_', ' ')} account. Use a garments shop's key.`);
-    LIVE.on = true; LIVE.thread = 'demo-' + Date.now().toString(36);
+    Object.assign(LIVE, {on: true, url, key, thread: demoCustomer});
     try { sessionStorage.setItem('gs-live', JSON.stringify({url, key})); } catch (e) {}
     $('#shop').value = me.name; $('#liveDlg').close(); setLiveUi(); toast('Connected to ' + me.name);
-  } catch (e) { LIVE.on = false; $('#liveErr').innerHTML = `<p class="bad-msg">${esc(e.message === 'Failed to fetch' ? 'The server could not be reached, or it does not allow this page. Check the address.' : e.message)}</p>`; }
+  } catch (e) { $('#liveErr').innerHTML = `<p class="bad-msg">${esc(e.message === 'Failed to fetch' ? 'The server could not be reached, or it does not allow this page. Check the address.' : e.message)}</p>`; }
+  finally { $('#liveGo').disabled = false; }
 });
 $('#liveOff').addEventListener('click', () => { LIVE.on = false; try { sessionStorage.removeItem('gs-live'); } catch (e) {} $('#liveDlg').close(); setLiveUi(); location.reload(); });
 async function setLiveUi(){
@@ -663,6 +730,10 @@ async function setLiveUi(){
   $('#modeNote').textContent = LIVE.on ? 'Live server: real replies from your price list' : 'Sample shop and sample prices';
   $('#campSend').textContent = LIVE.on ? 'Create in the dashboard' : 'Send to sample list';
   if (!LIVE.on) return;
+  ++run;
+  CAT.length = 0; renderCatalogue(); renderRail(); updateCampaign();
+  $('#campStatus').textContent = '';
+  $('#campSend').disabled = false;
   $('#feed').innerHTML = ''; $('#steps').innerHTML = '<li class="empty" style="display:block">Type as a customer. Each reply\'s check result appears here.</li>';
   bubble('sys', 'Live: messages go to your real assistant. Nothing is sent on WhatsApp from this page.');
   $('#custAv').textContent = 'D'; $('#custName').textContent = 'Demo customer'; $('#custSub').textContent = 'This page';
@@ -670,11 +741,10 @@ async function setLiveUi(){
   await Promise.all([loadLivePhotos(), loadLivePlan(), loadLiveChecks()]);
 }
 async function loadLivePhotos(){
-  try { const list = await liveApi('/photos'); if (!list.length) return;
+  try { const list = await liveApi('/photos');
     const pal = [['#B8382C', '#F3D9A4', '#26316E'], ['#2F6B4F', '#E5A011', '#F6EBD0'], ['#24345E', '#3E5287', '#9FB0D6'], ['#7B2453', '#E5B54A', '#F3C9D9']], pats = ['block', 'leaf', 'twill', 'zari', 'slub', 'plain'];
-    CAT.length = 0; list.forEach((x, i) => CAT.push({id: i + 1, name: x.product, hi: '', price: '', unit: '', moq: '', sizes: '', fabric: '', cost: null, pattern: pats[i % 6], colors: pal[i % 4], photo: x.photo ? x.photo.url : null}));
-    CAT.forEach(p => p.price = p.price || 0); renderCatalogue(); renderRail(); updateCampaign();
-    $$('.tag .price').forEach(e => e.innerHTML = '<small>Rate as in your price list</small>'); $$('.tag .moq').forEach(e => e.textContent = '');
+    CAT.length = 0; list.forEach((x, i) => CAT.push({id: i + 1, name: x.product, hi: '', price: null, unit: '', moq: '', sizes: '', fabric: '', cost: null, pattern: pats[i % 6], colors: pal[i % 4], photo: x.photo ? x.photo.url : null}));
+    renderCatalogue(); renderRail(); updateCampaign();
   } catch (e) { toast('Photos: ' + e.message); }
 }
 async function loadLivePlan(){
@@ -691,13 +761,13 @@ async function liveReply(text){
   bubble('in', esc(text)); typing(true); $('#steps').innerHTML = '';
   addStep('Sent to your server', 'Your price list and photos, checked by your server', '');
   try {
-    const r = await liveApi('/chat', {method: 'POST', body: JSON.stringify({thread_id: LIVE.thread, message: text, name: 'Demo customer', phone: '+910000000000', source: 'Demo page'})});
+    const r = await liveApi('/chat', {method: 'POST', body: JSON.stringify({thread_id: LIVE.thread, message: text, name: 'Demo customer', phone: demoCustomer, source: 'Demo page'})});
     typing(false);
     const b = bubble('out', ((r.media || []).map(m => `<span class="photo"><img src="${esc(m.url)}" alt="${esc(m.caption)}"></span>`).join('')) + esc(r.reply || '(no reply)'));
     addStep(r.needs_human ? 'Handed to you' : 'Checked and sent', r.needs_human ? 'Your server alerted you to follow up' : 'Nothing in the reply goes beyond your list', r.needs_human ? 'hand' : 'pass');
     if (r.needs_human) ownerAlert('hand', 'Needs you', `The demo customer asked: "${text.slice(0, 90)}"`);
     loadLiveChecks(); loadLivePlan();
-  } catch (e) { typing(false); bubble('sys', e.message); }
+  } catch (e) { typing(false); bubble('sys', esc(e.message)); }
 }
 
 /* ---------- wiring ---------- */

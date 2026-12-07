@@ -62,7 +62,7 @@ impl KnowledgePort for Peer {
         .await
     }
     async fn photos(&self, t: &Tenant, query: &str) -> Result<Vec<Photo>> {
-        self.call(Method::POST, &format!("/v1/{}/photos/find", t.as_str()), Some(json!({"query": query})), t)
+        self.call(Method::POST, &format!("/v1/{}/photo-search", t.as_str()), Some(json!({"query": query})), t)
             .await
     }
 }

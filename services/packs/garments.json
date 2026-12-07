@@ -160,5 +160,19 @@
     "फोटो",
     "तस्वीर"
   ],
-  "photo_reply": "Here is what it looks like:"
+  "photo_reply": "Here is what it looks like:",
+  "order_words": [
+    "order confirm",
+    "confirm order",
+    "confirm my order",
+    "place an order",
+    "place order",
+    "order kar do",
+    "order pakka",
+    "book it",
+    "lunga",
+    "lenge",
+    "ऑर्डर पक्का",
+    "ऑर्डर कर दो"
+  ]
 }
