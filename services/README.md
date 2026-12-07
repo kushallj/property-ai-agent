@@ -58,6 +58,13 @@ indicator. Shadow mode logs selection differences, and pilot mode uses Rust
 with Python fallback. The existing backend handles quiet-lead eligibility,
 opt-outs, scheduling, delivery and the sent-history ledger.
 
+Property visit checks use the same rollout flags. Rust validates the proposed
+weekday or tomorrow before broker approval, then checks opening hours and
+local appointment overlaps when an approved booking or reschedule executes.
+Shadow mode compares decisions, and service errors fall back to Python.
+Slot suggestions, Google Calendar checks and writes, broker approval,
+appointment storage, and cancellation still run in the existing backend.
+
 Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 
 Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:

@@ -20,6 +20,7 @@ use biz_core::{
     property,
     property_followups,
     property_leads,
+    property_visits,
     tenant::Tenant,
     work::*,
 };
@@ -190,6 +191,8 @@ pub fn assistant(d: Desk, token: String) -> Router {
         .route("/v1/{t}/property/search", post(property_search))
         .route("/v1/{t}/property/score", post(property_score))
         .route("/v1/{t}/property/shortlists", post(property_shortlists))
+        .route("/v1/{t}/property/visit-day", post(property_visit_day))
+        .route("/v1/{t}/property/visit-slot", post(property_visit_slot))
         .route("/v1/{t}/pair", post(pair).delete(unpair))
         .route("/v1/{t}/kyc", get(kyc_list))
         .route("/v1/{t}/kyc/{customer}", delete(kyc_delete))
@@ -218,6 +221,22 @@ async fn property_shortlists(
         return Err(Error::Invalid("Send at most 100 shortlist candidates.".into()).into());
     }
     Ok(Json(property_followups::select(rows)))
+}
+
+async fn property_visit_day(
+    Path(t): Path<String>,
+    Json(request): Json<property_visits::RequestedDay>,
+) -> Out<Value> {
+    Tenant::parse(&t)?;
+    Ok(Json(json!({"conflict": property_visits::day_conflict(request)?})))
+}
+
+async fn property_visit_slot(
+    Path(t): Path<String>,
+    Json(slot): Json<property_visits::Slot>,
+) -> Out<Value> {
+    Tenant::parse(&t)?;
+    Ok(Json(json!({"conflict": property_visits::slot_conflict(slot)})))
 }
 
 async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {

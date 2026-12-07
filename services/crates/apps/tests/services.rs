@@ -225,6 +225,8 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         format!("{}/v1/shop/property/search", s.desk),
         format!("{}/v1/shop/property/score", s.desk),
         format!("{}/v1/shop/property/shortlists", s.desk),
+        format!("{}/v1/shop/property/visit-day", s.desk),
+        format!("{}/v1/shop/property/visit-slot", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -307,6 +309,37 @@ async fn property_shortlists_keep_selection_aligned_with_each_candidate() {
     ])).await;
     let body: Value = result.error_for_status().unwrap().json().await.unwrap();
     assert_eq!(body, json!([["new"], []]));
+}
+#[tokio::test]
+async fn property_visit_checks_enforce_requested_dates_and_local_availability() {
+    let s = stack().await;
+    let day = format!("{}/v1/shop/property/visit-day", s.desk);
+    let slot = format!("{}/v1/shop/property/visit-slot", s.desk);
+    for (booked, weekdays, tomorrow, expected) in [
+        ("2026-12-11", vec![5], false, Some("The customer said Saturday; the next one is 2026-12-12.")),
+        ("2026-12-12", vec![5], true, None),
+        ("2026-12-12", vec![], true, Some("The customer said tomorrow, which is 2026-12-08.")),
+    ] {
+        let result = s.post(day.clone(), json!({
+            "booked": booked, "today":"2026-12-07", "weekdays":weekdays, "tomorrow":tomorrow
+        })).await;
+        let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(body, json!({"conflict":expected}));
+    }
+    for (start, end, expected) in [
+        ("10:00:00", "10:45:00", Some("That time has already passed.")),
+        ("18:30:00", "19:15:00", Some("Visits run 10:00 to 19:00 IST.")),
+        ("11:00:00", "11:45:00", Some("That slot is already booked.")),
+        ("11:45:00", "12:30:00", None),
+    ] {
+        let result = s.post(slot.clone(), json!({
+            "start":format!("2026-12-12T{start}"), "end":format!("2026-12-12T{end}"),
+            "now":"2026-12-12T10:00:00", "opens":"2026-12-12T10:00:00", "closes":"2026-12-12T19:00:00",
+            "occupied":[{"start":"2026-12-12T11:00:00","end":"2026-12-12T11:45:00"}]
+        })).await;
+        let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(body, json!({"conflict":expected}));
+    }
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

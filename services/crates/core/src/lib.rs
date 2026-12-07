@@ -8,6 +8,7 @@ pub mod money;
 pub mod property;
 pub mod property_followups;
 pub mod property_leads;
+pub mod property_visits;
 pub mod search;
 pub mod tenant;
 pub mod work;

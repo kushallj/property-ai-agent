@@ -197,6 +197,40 @@ def test_a_malformed_booking_time_is_rejected_not_crashed():
     assert run_turn(create_graph(llm=model), "default:t", "Saturday visit").needs_human
 
 
+def test_pilot_checks_the_visit_day_before_approval_and_slot_again_after_approval(monkeypatch):
+    from src import services
+
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    saturday = next_saturday_iso()[1]
+    seen = []
+
+    def check(service, method, route, payload, *, timeout):
+        assert (service, method, timeout) == ("assistant", "POST", 5)
+        seen.append(route)
+        if route.endswith("/visit-day"):
+            assert payload["weekdays"] == [5] and not payload["tomorrow"]
+            return {"conflict": None if payload["booked"] == saturday[:10] else "The customer said Saturday."}
+        assert route.endswith("/visit-slot")
+        assert payload["occupied"][0]["start"].startswith(saturday)
+        raise services.ServiceError(503, "offline")  # the fallback must still detect the conflict
+
+    monkeypatch.setattr(services, "call", check)
+    model = ScriptedModel(replies=[call("ToAppointmentAgent", {"request": "visit"}), *wrong(1),
+                                   book(saturday, 8), AIMessage(content="That slot is taken.")])
+    graph = create_graph(llm=model)
+    result = run_turn(graph, "default:t", "Saturday visit")
+    assert result.pending[0]["args"]["start_time_ist"] == saturday
+    assert db.list_appointments() == []
+    assert all(route.endswith("/visit-day") for route in seen)
+    db.add_appointment(thread_id="another", customer_name="Earlier buyer", customer_phone=None,
+                       listing_id="BLR-101", start_ist=saturday + ":00+05:30", duration_min=45, mode="site")
+    resume(graph, "default:t", approve=True)
+    assert seen[-1].endswith("/visit-slot")
+    assert len(db.list_appointments()) == 1
+    assert any("That slot is already booked" in str(message) for message in model.seen[-1])
+
+
 def test_traces_need_a_key(monkeypatch):
     monkeypatch.setenv("ADMIN_API_KEY", "k")
     c = TestClient(server.app)
