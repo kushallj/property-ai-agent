@@ -4,7 +4,8 @@
 use crate::{Error, Result, Store, search::tokens, tenant::Tenant};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use sha2::{Digest, Sha256};
+use std::sync::{Arc, Mutex};
 
 const CHARS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -155,11 +156,24 @@ pub struct Record {
     pub city: Option<String>,
     pub transport: Option<String>,
     pub updated: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completion: Option<Completion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Completion {
+    pub request_id: String,
+    pub owner_note: String,
 }
 impl Record {
-    fn new(customer: &str) -> Self {
-        Self { customer: customer.into(), step: Step::Gstin, check: Check::Pending, gstin: None, state: None, firm: None,
-               registration: None, name_mismatch: false, address: None, city: None, transport: None, updated: String::new() }
+    fn new(customer: &str) -> Result<Self> {
+        Ok(Self { customer: customer.into(), step: Step::Gstin, check: Check::Pending, gstin: None, state: None, firm: None,
+               registration: None, name_mismatch: false, address: None, city: None, transport: None, updated: String::new(),
+               paused: false, generation: Some(event_id()?), completion: None })
     }
     pub fn complete(&self) -> bool {
         self.step == Step::Done
@@ -177,6 +191,7 @@ pub struct Turn {
 pub struct Kyc {
     store: Arc<dyn Store>,
     registry: Option<Arc<dyn GstRegistry>>,
+    writing: Mutex<()>,
 }
 
 const ASK_GSTIN: &str = "Order ke liye aapka GST bill banega. Please apna 15-digit GST number bhejiye (jaise 24ABCDE1234F1Z5). GST nahi hai to \"no GST\" likhiye.";
@@ -187,14 +202,25 @@ const STOP_WORDS: [&str; 4] = ["cancel", "stop", "baad", "later"];
 
 impl Kyc {
     pub fn new(store: Arc<dyn Store>, registry: Option<Arc<dyn GstRegistry>>) -> Self {
-        Self { store, registry }
+        Self { store, registry, writing: Mutex::new(()) }
     }
 
     pub fn get(&self, t: &Tenant, customer: &str) -> Result<Option<Record>> {
-        self.store
-            .get(&t.key("kyc", &key(customer)))?
-            .map(|v| serde_json::from_slice(&v).map_err(|e| Error::Storage(e.to_string())))
-            .transpose()
+        let _guard = self.writing.lock().unwrap();
+        Ok(self.load(t, customer)?.map(|(_, record)| record))
+    }
+
+    fn load(&self, t: &Tenant, customer: &str) -> Result<Option<(String, Record)>> {
+        for id in [key(customer), legacy_key(customer)] {
+            let key = t.key("kyc", &id);
+            if let Some(bytes) = self.store.get(&key)? {
+                let record: Record = serde_json::from_slice(&bytes).map_err(|e| Error::Storage(e.to_string()))?;
+                if record.customer == customer {
+                    return Ok(Some((key, record)));
+                }
+            }
+        }
+        Ok(None)
     }
     pub fn list(&self, t: &Tenant) -> Result<Vec<Record>> {
         self.store
@@ -205,25 +231,54 @@ impl Kyc {
     }
     /// The owner can delete a buyer's details at any time, for example when asked to.
     pub fn delete(&self, t: &Tenant, customer: &str) -> Result<()> {
-        if self.get(t, customer)?.is_none() {
+        let _guard = self.writing.lock().unwrap();
+        let Some((key, _)) = self.load(t, customer)? else {
             return Err(Error::NotFound(customer.into()));
-        }
-        self.store.write(&[(t.key("kyc", &key(customer)), None)])
+        };
+        self.store.write(&[(key, None)])
     }
-    fn save(&self, t: &Tenant, r: &mut Record, today: &str) -> Result<()> {
+    fn save(&self, t: &Tenant, r: &mut Record, today: &str, previous_key: Option<String>) -> Result<()> {
         r.updated = today.into();
         let v = serde_json::to_vec(r).map_err(|e| Error::Storage(e.to_string()))?;
-        self.store.write(&[(t.key("kyc", &key(&r.customer)), Some(v))])
+        let key = t.key("kyc", &key(&r.customer));
+        let mut changes = vec![(key.clone(), Some(v))];
+        if let Some(previous) = previous_key.filter(|previous| previous != &key) {
+            changes.push((previous, None));
+        }
+        self.store.write(&changes)
+    }
+
+    pub(crate) fn completion(&self, t: &Tenant, customer: &str) -> Result<Option<Completion>> {
+        Ok(self.get(t, customer)?.and_then(|record| record.completion))
+    }
+
+    pub fn acknowledge(&self, t: &Tenant, customer: &str, request_id: &str) -> Result<()> {
+        let _guard = self.writing.lock().unwrap();
+        if let Some((key, mut record)) = self.load(t, customer)?
+            && record.completion.as_ref().is_some_and(|event| event.request_id == request_id)
+        {
+            record.completion = None;
+            let updated = record.updated.clone();
+            self.save(t, &mut record, &updated, Some(key))?;
+        }
+        Ok(())
     }
 
     /// Start asking, unless this buyer has already finished or is part way through.
     pub fn start(&self, t: &Tenant, customer: &str, today: &str) -> Result<Option<String>> {
-        match self.get(t, customer)? {
-            Some(r) if r.complete() => Ok(None),
-            Some(r) => Ok(Some(question(r.step).into())),
+        let _guard = self.writing.lock().unwrap();
+        match self.load(t, customer)? {
+            Some((_, r)) if r.complete() => Ok(None),
+            Some((key, mut r)) => {
+                if r.paused {
+                    r.paused = false;
+                    self.save(t, &mut r, today, Some(key))?;
+                }
+                Ok(Some(question(r.step).into()))
+            }
             None => {
-                let mut r = Record::new(customer);
-                self.save(t, &mut r, today)?;
+                let mut r = Record::new(customer)?;
+                self.save(t, &mut r, today, None)?;
                 Ok(Some(ASK_GSTIN.into()))
             }
         }
@@ -231,17 +286,22 @@ impl Kyc {
 
     /// True while this buyer is part way through, so their next message is read as an answer.
     pub fn in_progress(&self, t: &Tenant, customer: &str) -> Result<bool> {
-        Ok(self.get(t, customer)?.is_some_and(|r| !r.complete()))
+        Ok(self.get(t, customer)?.is_some_and(|r| !r.complete() && !r.paused))
     }
 
     /// Read one answer. None means the message isn't an answer (a question, say), so answer it normally.
     pub async fn answer(&self, t: &Tenant, customer: &str, text: &str, today: &str) -> Result<Option<Turn>> {
-        let Some(mut r) = self.get(t, customer)? else { return Ok(None) };
-        if r.complete() {
+        let Some(snapshot) = self.get(t, customer)? else { return Ok(None) };
+        let mut r = snapshot.clone();
+        if r.complete() || r.paused {
             return Ok(None);
         }
         let words = tokens(text);
         if words.iter().any(|w| STOP_WORDS.contains(&w.as_str())) && words.len() <= 3 {
+            r.paused = true;
+            if !self.save_answer(t, &snapshot, &mut r, today)? {
+                return Ok(None);
+            }
             return Ok(Some(Turn { text: "Theek hai. Order ke time hum details phir maang lenge.".into(), done: false, tell_owner: None }));
         }
         let say = |t: &str| Some(Turn { text: t.into(), done: false, tell_owner: None });
@@ -317,7 +377,6 @@ impl Kyc {
             }
             Step::Done => return Ok(None),
         }
-        self.save(t, &mut r, today)?;
         if r.complete() {
             let note = match r.check {
                 Check::Verified if r.name_mismatch => " The firm name doesn't match the GST registration; please check.",
@@ -330,10 +389,28 @@ impl Kyc {
             };
             let summary = format!("KYC done for {}: {} {}, {}.{note}", customer, r.firm.as_deref().unwrap_or("?"),
                                   r.gstin.as_deref().unwrap_or("no GST"), r.city.as_deref().unwrap_or("?"));
+            let owner_note = tell.map_or(summary.clone(), |x| format!("{x} {summary}"));
+            r.completion = Some(Completion { request_id: event_id()?, owner_note: owner_note.clone() });
+            if !self.save_answer(t, &snapshot, &mut r, today)? {
+                return Ok(None);
+            }
             return Ok(Some(Turn { text: "Dhanyavaad, aapki details save ho gayi hain. Hamari team order confirm karke aapse baat karegi.".into(),
-                                  done: true, tell_owner: Some(tell.map_or(summary.clone(), |x| format!("{x} {summary}"))) }));
+                                  done: true, tell_owner: Some(owner_note) }));
+        }
+        if !self.save_answer(t, &snapshot, &mut r, today)? {
+            return Ok(None);
         }
         Ok(Some(Turn { text: question(r.step).into(), done: false, tell_owner: tell }))
+    }
+
+    fn save_answer(&self, t: &Tenant, snapshot: &Record, record: &mut Record, today: &str) -> Result<bool> {
+        let _guard = self.writing.lock().unwrap();
+        let Some((key, current)) = self.load(t, &snapshot.customer)? else { return Ok(false) };
+        if current != *snapshot {
+            return Ok(false);
+        }
+        self.save(t, record, today, Some(key))?;
+        Ok(true)
     }
 }
 
@@ -347,6 +424,16 @@ fn question(s: Step) -> &'static str {
 }
 
 fn key(customer: &str) -> String {
+    format!("v2-{:x}", Sha256::digest(customer.as_bytes()))
+}
+
+fn event_id() -> Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| Error::Storage(e.to_string()))?;
+    Ok(format!("kyc-{:032x}", u128::from_be_bytes(bytes)))
+}
+
+fn legacy_key(customer: &str) -> String {
     customer.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '+').take(40).collect()
 }
 

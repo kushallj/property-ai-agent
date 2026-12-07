@@ -61,6 +61,26 @@ def test_the_owner_gets_the_specific_kyc_note(monkeypatch):
     assert told[0].startswith("KYC done for +91: Asha Textiles") and "+919800000000" in told[0]
 
 
+def test_kyc_completion_is_only_acknowledged_after_owner_delivery(monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setattr(server.services, "turn", lambda *a: {
+        "text": "Details saved", "needs_human": True, "trace": {"outcome": "kyc"},
+        "owner_note": "KYC done", "kyc_completion_id": "kyc-event",
+    })
+    replies = iter([False, True])
+    monkeypatch.setattr(server, "notify_broker", lambda *a: next(replies))
+    calls = []
+    monkeypatch.setattr(server.services, "call", lambda *a, **k: calls.append(a))
+    t = replace(server.tenancy.get("default"), business_type="garments")
+    lead = {"phone": "+919800000000"}
+    server.handle_customer(t, "default:c", "VRL, Surat", lead, None, "m1")
+    assert not calls
+    server.handle_customer(t, "default:c", "Thanks", lead, None, "m2")
+    assert calls == [("assistant", "POST", "/v1/default/kyc-completion/ack", {
+        "customer": lead["phone"], "request_id": "kyc-event",
+    })]
+
+
 def test_gst_service_settings_reach_only_the_assistant(tmp_path):
     for n in run.NAMES:
         run.program(tmp_path, n).write_bytes(b"")

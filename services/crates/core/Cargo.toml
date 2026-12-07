@@ -9,6 +9,7 @@ chrono.workspace = true
 csv.workspace = true
 image.workspace = true
 sha2.workspace = true
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

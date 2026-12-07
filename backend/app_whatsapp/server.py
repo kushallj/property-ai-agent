@@ -170,7 +170,8 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     if t.uses_services:
         db.add_usage(t.id, "ai_turns")
         started = time.monotonic()
-        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8))
+        customer = lead.get("phone") or lead.get("name") or "website"
+        r = services.turn("customer", t.id, customer, text, message_id or secrets.token_hex(8))
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
                    "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
@@ -183,7 +184,13 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
                               f"Please send it yourself: {lead.get('name') or ''} {lead.get('phone') or ''}", t)
         if r["needs_human"]:
             who = f"{lead.get('name') or ''} {lead.get('phone') or ''}".strip()
-            notify_broker(f"{r['owner_note']}\n{who}" if r.get("owner_note") else f"New enquiry needs you: {who}\n{text[:300]}", t)
+            delivered = notify_broker(f"{r['owner_note']}\n{who}" if r.get("owner_note") else f"New enquiry needs you: {who}\n{text[:300]}", t)
+            if delivered and (completion_id := r.get("kyc_completion_id")):
+                try:
+                    services.call("assistant", "POST", f"/v1/{t.id}/kyc-completion/ack",
+                                  {"customer": customer, "request_id": completion_id}, timeout=5)
+                except services.ServiceError:
+                    logger.warning("Could not acknowledge the KYC owner note for tenant %s", t.id)
         return {"reply": r["text"], "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": r["needs_human"], "media": r.get("media") or []}
     with _locks[thread_id]:
@@ -502,7 +509,7 @@ def list_photos(t: Tenant = Depends(current_tenant)):
     return services.call("knowledge", "GET", f"/v1/{t.id}/photos")
 
 
-@protected.post("/photos/{product}")
+@protected.post("/photos/{product:path}")
 async def upload_photo(product: str, request: Request, t: Tenant = Depends(current_tenant)):
     """Send the image file itself as the request body. It is shrunk before it is stored."""
     body = bytearray()
@@ -517,7 +524,7 @@ async def upload_photo(product: str, request: Request, t: Tenant = Depends(curre
                                    (bytes(body), request.headers.get("content-type") or "application/octet-stream"), timeout=120)
 
 
-@protected.delete("/photos/{product}")
+@protected.delete("/photos/{product:path}")
 def delete_photo(product: str, t: Tenant = Depends(current_tenant)):
     return services.call("knowledge", "DELETE", f"/v1/{t.id}/photos/{quote(product, safe='')}")
 

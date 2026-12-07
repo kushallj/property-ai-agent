@@ -141,9 +141,10 @@ pub fn own_words(question: &str, hits: &[Hit]) -> Option<String> {
 
 /// The products a question is about, best match first, from the shop's own rows.
 pub fn asked_products(question: &str, hits: &[Hit]) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for name in best_rows(question, hits).iter().filter_map(|h| product_name(h)) {
-        if !out.iter().any(|o| o.to_lowercase() == name.to_lowercase()) {
+    let mut out = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for name in matching_rows(question, hits, product_name).iter().filter_map(|h| product_name(h)) {
+        if seen.insert(crate::media::slug(&name)) {
             out.push(name); // the first spelling in the catalogue wins
         }
     }
@@ -152,21 +153,23 @@ pub fn asked_products(question: &str, hits: &[Hit]) -> Vec<String> {
 
 /// The product named by a catalogue row, in the shop's own spelling.
 pub fn product_name(h: &Hit) -> Option<String> {
-    let first = match h.text.split_once(';') {
-        Some((first, _)) => first,
-        // A row whose other cells were empty ("item: Kurti"), but not text from a pasted note such as
-        // "Delivery: dispatch in 4 days after payment." (notes have sentences or several lines).
-        None if !h.text.contains(['.', '!', '?', '\n']) && h.text.chars().count() <= 100 => h.text.as_str(),
-        None => return None,
-    };
-    let name = first.split_once(':')?.1.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    h.text.split("; ").find_map(|cell| {
+        let (field, value) = cell.split_once(':')?;
+        let field = field.trim().to_ascii_lowercase();
+        let name = value.trim();
+        (matches!(field.as_str(), "item" | "item name" | "product" | "product name" | "name")
+            && !name.is_empty()).then(|| name.to_string())
+    })
 }
 
 fn best_rows<'a>(question: &str, hits: &'a [Hit]) -> Vec<&'a Hit> {
+    matching_rows(question, hits, product)
+}
+
+fn matching_rows<'a>(question: &str, hits: &'a [Hit], name_of: fn(&Hit) -> Option<String>) -> Vec<&'a Hit> {
     let asked = tokens(question);
     let score = |h: &Hit| {
-        let name = tokens(&product(h).unwrap_or_default());
+        let name = tokens(&name_of(h).unwrap_or_default());
         name.iter().filter(|w| asked.iter().any(|a| a.strip_suffix('s').unwrap_or(a) == w.strip_suffix('s').unwrap_or(w))).count()
     };
     let Some(best) = hits.iter().map(score).max().filter(|n| *n > 0) else { return vec![] };

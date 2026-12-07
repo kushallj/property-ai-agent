@@ -779,6 +779,12 @@ async fn shops_upload_photos_and_customers_get_them() {
     assert_eq!(r.media[0].caption, "cotton KURTI");
     let none = s.ask("linen shirt photo please", "IGNORED").await;
     assert!(none.media.is_empty() && none.needs_human, "no photo yet: the owner is told");
+    for (encoded, name) in [("find", "find"), ("Kurti%2Fdupatta", "Kurti/dupatta")] {
+        let uploaded = put(encoded, picture(32, 32, image::ImageFormat::Jpeg)).await.unwrap();
+        assert_eq!(uploaded.status(), 200);
+        assert_eq!(uploaded.json::<Value>().await.unwrap()["product"], name);
+        assert_eq!(c.delete(format!("{}/v1/shop/photos/{encoded}", s.know)).bearer_auth(TOKEN).send().await.unwrap().status(), 200);
+    }
     let bad = put("Linen shirt", b"not an image".to_vec()).await.unwrap();
     assert_eq!(bad.status(), 400);
     assert!(bad.text().await.unwrap().contains("JPEG, PNG or WebP"));
@@ -842,8 +848,10 @@ async fn a_row_with_only_a_product_still_counts_as_a_product() {
     let k = Knowledge::new(db(), None, None);
     k.put_csv(&t("a"), "c", "List", "item,price\nKurti,\nLinen shirt,620\n").await.unwrap();
     assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"]);
-    k.put_text(&t("a"), "note", "Policy", "Delivery: dispatch in 4 days after payment.
-Note: freight extra").await.unwrap();
+    let hits = k.search(&t("a"), "Kurti", 10).await.unwrap().hits;
+    assert_eq!(biz_core::contract::asked_products("Kurti photo", &hits), ["Kurti"]);
+    k.put_text(&t("a"), "note", "Policy", "Return policy: no returns").await.unwrap();
+    k.put_csv(&t("a"), "duplicate", "List", "product,price\nlinen  SHIRT,620\n").await.unwrap();
     assert_eq!(k.products(&t("a")).unwrap(), ["Kurti", "Linen shirt"], "sentences in pasted notes are not products");
 }
 #[tokio::test]
@@ -917,16 +925,26 @@ async fn an_order_asks_for_kyc_one_step_at_a_time() {
     assert!(s.ask("12 Ring Road, Surat", "MODEL").await.text.contains("transport"));
     let done = s.ask("VRL Logistics, delivery Surat", "MODEL").await;
     assert!(done.text.contains("details save"), "{}", done.text);
+    let completion = done.kyc_completion_id.unwrap();
     let note = done.owner_note.unwrap();
     assert!(note.contains("KYC done") && note.contains("Asha Textiles") && note.contains(VALID) && note.contains("Surat") && note.contains("not verified"), "{note}");
     assert_eq!(s.w.asked.load(Ordering::SeqCst), asked + 1, "only the rate question used the model; KYC answers never do");
     let rows = kyc_rows(&s).await;
     assert_eq!(rows[0]["step"], "done");
     assert_eq!((rows[0]["check"].as_str(), rows[0]["state"].as_str(), rows[0]["city"].as_str()), (Some("format_ok"), Some("Maharashtra"), Some("Surat")));
-    assert!(s.say("shop", "o", "plan").await.contains("KYC done, confirm the order"));
+    // The gateway may lose the reply or fail to deliver the note. Retry with a new message ID.
+    let retry = s.ask("Thank you", "Thanks!").await;
+    assert_eq!(retry.kyc_completion_id.as_deref(), Some(completion.as_str()));
+    assert_eq!(retry.owner_note.as_deref(), Some(note.as_str()));
+    let plan = s.say("shop", "o", "plan").await;
+    assert_eq!(plan.matches("KYC done, confirm the order").count(), 1);
+    let ack = s.post(format!("{}/v1/shop/kyc-completion/ack", s.desk),
+        json!({"customer": "+91", "request_id": completion})).await;
+    assert_eq!(ack.status(), 200);
     assert!(s.say("shop", "o", "kyc").await.contains("1 buyers completed KYC"));
     let again = s.ask("200 piece linen shirt order", "Linen shirt is ₹620, minimum 30 pieces.").await;
     assert!(!again.text.contains("GST number"), "not asked twice");
+    assert!(again.kyc_completion_id.is_none());
     // other businesses can't see it, and the owner can delete it
     let other: Value = reqwest::Client::new().get(format!("{}/v1/other/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
     assert_eq!(other, json!([]));
@@ -938,7 +956,7 @@ async fn an_order_asks_for_kyc_one_step_at_a_time() {
 async fn questions_about_rates_never_trigger_kyc() {
     let s = stack().await;
     s.catalogue().await;
-    for q in ["cotton kurti rate?", "50 pieces ka kitna hoga?", "linen shirt photo", "cotton kurti ka photo bhejo", "rate bhejo", "50 piece cotton kurti ka photo bhejo"] {
+    for q in ["cotton kurti rate?", "order", "order status", "how to order", "500 piece rate bhejo", "500 piece cotton kurti", "lungi stock hai", "50 pieces ka kitna hoga?", "linen shirt photo", "cotton kurti ka photo bhejo", "rate bhejo", "50 piece cotton kurti ka photo bhejo"] {
         assert!(!s.ask(q, "Cotton kurti is ₹450.").await.text.contains("GST number"), "{q}");
     }
     assert_eq!(kyc_rows(&s).await, json!([]));
@@ -989,4 +1007,51 @@ async fn buyers_without_gst_can_say_so() {
         k.answer(&shop, who, said, "d").await.unwrap();
         assert_eq!(k.get(&shop, who).unwrap().unwrap().check, Check::NoGst, "{said}");
     }
+}
+
+#[tokio::test]
+async fn photo_requests_and_cancel_leave_the_firm_stage_pending_until_a_new_order() {
+    let s = stack().await;
+    s.catalogue().await;
+    assert!(s.ask("order confirm", "Okay").await.text.contains("GST number"));
+    assert!(s.ask("no GST", "MODEL").await.text.contains("firm"));
+    let photo = s.ask("cotton kurti tasveer bhejo", "MODEL").await;
+    assert_eq!(photo.trace.outcome, "no_photo");
+    assert_eq!(kyc_rows(&s).await[0]["step"], "firm");
+    assert!(s.ask("cancel", "MODEL").await.text.contains("Order ke time"));
+    s.ask("Asha Textiles", "MODEL").await;
+    assert_eq!(kyc_rows(&s).await[0]["step"], "firm");
+    assert!(s.ask("order confirm", "Okay").await.text.contains("firm"));
+    assert!(s.ask("Asha Textiles", "MODEL").await.text.contains("Billing address"));
+}
+
+#[tokio::test]
+async fn buyer_deletion_survives_an_in_flight_gst_lookup() {
+    #[derive(Default)]
+    struct WaitingPortal {
+        started: tokio::sync::Notify,
+        finish: tokio::sync::Notify,
+    }
+    #[async_trait::async_trait]
+    impl GstRegistry for WaitingPortal {
+        async fn lookup(&self, _: &Gstin) -> biz_core::Result<Option<Registration>> {
+            self.started.notify_one();
+            self.finish.notified().await;
+            Ok(None)
+        }
+    }
+    let portal = Arc::new(WaitingPortal::default());
+    let k = Kyc::new(db(), Some(portal.clone()));
+    let shop = t("shop");
+    let buyer = "Asha K";
+    k.start(&shop, buyer, "today").unwrap();
+    k.start(&shop, "Asha-K", "today").unwrap();
+    let (answer, ()) = tokio::join!(k.answer(&shop, buyer, VALID, "today"), async {
+        portal.started.notified().await;
+        k.delete(&shop, buyer).unwrap();
+        portal.finish.notify_one();
+    });
+    assert!(answer.unwrap().is_none());
+    assert!(k.get(&shop, buyer).unwrap().is_none());
+    assert_eq!(k.get(&shop, "Asha-K").unwrap().unwrap().step, Step::Gstin);
 }
