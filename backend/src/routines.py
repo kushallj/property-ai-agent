@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
+from src import property_followups
 from src.tenancy import Tenant, active as active_tenants, get as get_tenant
 from src.util import db
 from src.util.india import fmt_ist, format_inr, now_ist, parse_ist
@@ -139,17 +140,20 @@ def _reminder_act(now: datetime, items: list, t: Tenant) -> str:
 
 # ---------- weekly shortlist for quiet leads ----------
 def _shortlist_check(now: datetime, t: Tenant) -> list:
-    work = []
+    rows = []
+    inventories = []
     candidates = db.nurture_candidates(quiet_since=(now - timedelta(days=7)).isoformat(timespec="seconds"),
                                        nurtured_before=(now - timedelta(days=6)).isoformat(timespec="seconds"), tenant_id=t.id)
     for lead in candidates:
-        already = set(filter(None, (lead.get("shortlist_sent") or "").split(",")))
+        already = list(filter(None, (lead.get("shortlist_sent") or "").split(",")))
         criteria = {k: lead.get(k) for k in ("city", "locality", "bhk", "min_price", "max_price")}
         matches, note = db.search_listings(criteria, tenant_id=t.id)
-        fresh = [m for m in matches if m["listing_id"] not in already and "above" not in note]
-        if fresh:  # only message people we have something new for
-            work.append({"lead": lead, "listings": fresh[:2]})
-    return work
+        inventory = {m["listing_id"]: m for m in matches}
+        inventories.append(inventory)
+        rows.append({"matches": list(inventory), "already_sent": already, "above_budget": "above" in note})
+    selected = property_followups.select(t.id, rows)
+    return [{"lead": lead, "listings": [inventory[item] for item in ids]}
+            for lead, inventory, ids in zip(candidates, inventories, selected, strict=True) if ids]
 
 
 def _shortlist_act(now: datetime, items: list, t: Tenant) -> str:

@@ -18,6 +18,7 @@ use biz_core::{
     knowledge::{Answerable, Knowledge},
     media::{MAX_UPLOAD, Photo, Photos},
     property,
+    property_followups,
     property_leads,
     tenant::Tenant,
     work::*,
@@ -188,6 +189,7 @@ pub fn assistant(d: Desk, token: String) -> Router {
         .route("/v1/{t}/customer", post(customer))
         .route("/v1/{t}/property/search", post(property_search))
         .route("/v1/{t}/property/score", post(property_score))
+        .route("/v1/{t}/property/shortlists", post(property_shortlists))
         .route("/v1/{t}/pair", post(pair).delete(unpair))
         .route("/v1/{t}/kyc", get(kyc_list))
         .route("/v1/{t}/kyc/{customer}", delete(kyc_delete))
@@ -205,6 +207,17 @@ async fn property_search(Path(t): Path<String>, Json(search): Json<PropertySearc
 async fn property_score(Path(t): Path<String>, Json(signals): Json<property_leads::Signals>) -> Out<property_leads::Score> {
     Tenant::parse(&t)?;
     Ok(Json(property_leads::score(signals)))
+}
+
+async fn property_shortlists(
+    Path(t): Path<String>,
+    Json(rows): Json<Vec<property_followups::Shortlist>>,
+) -> Out<Vec<Vec<String>>> {
+    Tenant::parse(&t)?;
+    if rows.len() > 100 {
+        return Err(Error::Invalid("Send at most 100 shortlist candidates.".into()).into());
+    }
+    Ok(Json(property_followups::select(rows)))
 }
 
 async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {

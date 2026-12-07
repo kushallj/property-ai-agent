@@ -224,6 +224,7 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         format!("{}/v1/shop/owner", s.desk),
         format!("{}/v1/shop/property/search", s.desk),
         format!("{}/v1/shop/property/score", s.desk),
+        format!("{}/v1/shop/property/shortlists", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -296,6 +297,16 @@ async fn property_score_keeps_the_existing_broker_rubric() {
     let cold: Value = cold.error_for_status().unwrap().json().await.unwrap();
     assert_eq!(cold["total"], 4);
     assert_eq!(cold["band"], "Cold");
+}
+#[tokio::test]
+async fn property_shortlists_keep_selection_aligned_with_each_candidate() {
+    let s = stack().await;
+    let result = s.post(format!("{}/v1/shop/property/shortlists", s.desk), json!([
+        {"matches": ["old", "new"], "already_sent": ["old"], "above_budget": false},
+        {"matches": ["expensive"], "already_sent": [], "above_budget": true}
+    ])).await;
+    let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(body, json!([["new"], []]));
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

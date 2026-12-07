@@ -52,6 +52,12 @@ complete score and factor explanations while keeping the Python score for lead
 updates. Pilot mode uses the Rust score and falls back to Python on a service
 error. Lead storage and hot-lead alerts continue through the existing backend.
 
+Weekly property follow-ups also use these broker flags for shortlist selection.
+Rust receives listing IDs, previously sent listing IDs and the budget fallback
+indicator. Shadow mode logs selection differences, and pilot mode uses Rust
+with Python fallback. The existing backend handles quiet-lead eligibility,
+opt-outs, scheduling, delivery and the sent-history ledger.
+
 Deployed, `backend/run.py` starts everything and needs only `SVC_LLM_URL` and `SVC_LLM_MODEL` (see `deploy/GARMENTS.md`). By hand:
 
 Set the same `SERVICE_TOKEN` (32+ random characters) for all four programs, and:
