@@ -36,9 +36,10 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src import campaigns, services, tenancy, trace
+from src.property_search import rust_search
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
@@ -433,6 +434,24 @@ def add_lead_note(thread_id: str, body: NoteIn, t: Tenant = Depends(current_tena
 @protected.get("/listings")
 def listings(t: Tenant = Depends(current_tenant)):
     return db.list_listings(t.id)
+
+
+class PropertySearchIn(BaseModel):
+    city: str = Field(min_length=1, max_length=120)
+    locality: Optional[str] = Field(default=None, max_length=120)
+    bhk: int = Field(gt=0, le=2**32 - 1)
+    min_price: Optional[int] = Field(default=None, ge=0, le=2**63 - 1)
+    max_price: int = Field(gt=0, le=2**63 - 1)
+    ready_to_move: bool = False
+
+
+@protected.post("/listings/rust-preview")
+def preview_property_search(body: PropertySearchIn, t: Tenant = Depends(current_tenant)):
+    """Try the Rust search against this broker's existing inventory."""
+    if t.uses_services:
+        raise HTTPException(404, "Property search is available for real estate accounts")
+    result, _ = rust_search(t.id, body.model_dump())
+    return result
 
 
 @protected.post("/listings")

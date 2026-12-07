@@ -222,6 +222,12 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
     for u in [
         format!("{}/v1/shop/search", s.know),
         format!("{}/v1/shop/owner", s.desk),
+        format!("{}/v1/shop/property/search", s.desk),
+        format!("{}/v1/shop/property/score", s.desk),
+        format!("{}/v1/shop/property/shortlists", s.desk),
+        format!("{}/v1/shop/property/visit-day", s.desk),
+        format!("{}/v1/shop/property/visit-slot", s.desk),
+        format!("{}/v1/shop/property/visit-availability", s.desk),
     ] {
         assert_eq!(
             c.post(&u).json(&json!({})).send().await.unwrap().status(),
@@ -247,6 +253,118 @@ async fn every_service_refuses_a_missing_or_wrong_token() {
         .status(),
         400
     );
+}
+#[tokio::test]
+async fn property_preview_returns_inventory_facts_without_a_model_call() {
+    let s = stack().await;
+    let response = s.post(format!("{}/v1/shop/property/search", s.desk), json!({
+        "criteria": {"city": "Pune", "bhk": 3, "max_price": 10_000_000},
+        "listings": [{"listing_id":"p1", "project":"Green Park", "city":"Pune",
+            "locality":"Baner", "bhk":3, "price_inr":9_800_000, "carpet_sqft":1200, "ready_to_move":1}]
+    })).await;
+    assert!(response.status().is_success());
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["matches"][0]["listing_id"], "p1");
+    assert_eq!(body["reply"], "Green Park | Baner, Pune | 3 BHK | 1200 sq ft carpet | ₹98,00,000");
+}
+#[tokio::test]
+async fn property_score_keeps_the_existing_broker_rubric() {
+    let s = stack().await;
+    let url = format!("{}/v1/shop/property/score", s.desk);
+    let hot = s.post(url.clone(), json!({
+        "timeline_months": 2, "budget": "₹1 Cr", "match_count": 1, "financing": "ready",
+        "wants_visit": true, "video_visit": true, "has_locality": true, "has_bhk": true,
+        "has_purpose_or_readiness": true, "has_name": true, "has_phone": true, "human_turns": 7
+    })).await;
+    let hot: Value = hot.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(hot, json!({
+        "total": 96, "band": "Hot", "next_action": "Call within the hour and lock a site visit.",
+        "factors": [
+            {"factor":"Timeline", "points":25, "max":25, "reason":"2 months"},
+            {"factor":"Budget fit", "points":20, "max":20, "reason":"1 listings within ₹1 Cr"},
+            {"factor":"Financing", "points":15, "max":15, "reason":"Loan sanctioned / own funds"},
+            {"factor":"Buying intent", "points":18, "max":20, "reason":"asked for a video tour, specific locality"},
+            {"factor":"Contact info", "points":8, "max":10, "reason":"Number known + name"},
+            {"factor":"Engagement", "points":10, "max":10, "reason":"7 messages"}
+        ]
+    }));
+    let warm = s.post(url.clone(), json!({
+        "timeline_months": 4, "budget": "₹1 Cr", "match_count": 2, "above_budget": true,
+        "financing": "needs_loan", "has_city": true, "has_phone": true, "human_turns": 3
+    })).await;
+    let warm: Value = warm.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(warm["total"], 50);
+    assert_eq!(warm["band"], "Warm");
+    assert_eq!(warm["factors"][1]["reason"], "Closest options are above budget");
+    let cold = s.post(url, json!({})).await;
+    let cold: Value = cold.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(cold["total"], 4);
+    assert_eq!(cold["band"], "Cold");
+}
+#[tokio::test]
+async fn property_shortlists_keep_selection_aligned_with_each_candidate() {
+    let s = stack().await;
+    let result = s.post(format!("{}/v1/shop/property/shortlists", s.desk), json!([
+        {"matches": ["old", "new"], "already_sent": ["old"], "above_budget": false},
+        {"matches": ["expensive"], "already_sent": [], "above_budget": true}
+    ])).await;
+    let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(body, json!([["new"], []]));
+}
+#[tokio::test]
+async fn property_visit_checks_enforce_requested_dates_and_local_availability() {
+    let s = stack().await;
+    let day = format!("{}/v1/shop/property/visit-day", s.desk);
+    let slot = format!("{}/v1/shop/property/visit-slot", s.desk);
+    for (booked, weekdays, tomorrow, expected) in [
+        ("2026-12-11", vec![5], false, Some("The customer said Saturday; the next one is 2026-12-12.")),
+        ("2026-12-12", vec![5], true, None),
+        ("2026-12-12", vec![], true, Some("The customer said tomorrow, which is 2026-12-08.")),
+    ] {
+        let result = s.post(day.clone(), json!({
+            "booked": booked, "today":"2026-12-07", "weekdays":weekdays, "tomorrow":tomorrow
+        })).await;
+        let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(body, json!({"conflict":expected}));
+    }
+    for (start, end, expected) in [
+        ("10:00:00", "10:00:00", Some("The visit must end after it starts.")),
+        ("12:00:00", "11:45:00", Some("The visit must end after it starts.")),
+        ("10:00:00", "10:45:00", Some("That time has already passed.")),
+        ("18:30:00", "19:15:00", Some("Visits run 10:00 to 19:00 IST.")),
+        ("11:00:00", "11:45:00", Some("That slot is already booked.")),
+        ("11:45:00", "12:30:00", None),
+    ] {
+        let result = s.post(slot.clone(), json!({
+            "start":format!("2026-12-12T{start}"), "end":format!("2026-12-12T{end}"),
+            "now":"2026-12-12T10:00:00", "opens":"2026-12-12T10:00:00", "closes":"2026-12-12T19:00:00",
+            "occupied":[{"start":"2026-12-12T11:00:00","end":"2026-12-12T11:45:00"}]
+        })).await;
+        let body: Value = result.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(body, json!({"conflict":expected}));
+    }
+}
+
+#[tokio::test]
+async fn property_visit_availability_returns_ordered_hourly_starts() {
+    let s = stack().await;
+    let url = format!("{}/v1/shop/property/visit-availability", s.desk);
+    let mut request = json!({
+        "now":"2026-12-12T10:00:00", "opens":"2026-12-12T10:00:00",
+        "closes":"2026-12-12T15:00:00", "duration_minutes":45,
+        "occupied":[{"start":"2026-12-12T11:15:00","end":"2026-12-12T12:00:00"},
+                    {"start":"2026-12-12T13:45:00","end":"2026-12-12T14:45:00"}]
+    });
+    let response = s.post(url.clone(), request.clone()).await;
+    let body: Value = response.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(body, json!({"starts":["2026-12-12T12:00:00","2026-12-12T13:00:00"]}));
+    let mut invalid = request.clone();
+    for end in ["2026-12-12T11:15:00", "2026-12-12T11:00:00"] {
+        invalid["occupied"][0]["end"] = json!(end);
+        assert_eq!(s.post(url.clone(), invalid.clone()).await.status().as_u16(), 400);
+    }
+    request["duration_minutes"] = json!(0);
+    assert_eq!(s.post(url, request).await.status().as_u16(), 400);
 }
 #[tokio::test]
 async fn one_business_never_sees_another() {

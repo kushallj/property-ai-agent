@@ -113,6 +113,37 @@ def test_weekly_shortlist_only_sends_new_listings():
     assert set(db.list_leads()[1]["shortlist_sent"].split(",")) == {"PUN-201", "PUN-203"}
 
 
+def test_weekly_shortlist_uses_rust_for_pilots_and_falls_back_on_invalid_output(monkeypatch, caplog):
+    from src import services
+
+    seed_leads()
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_SHADOW", "default")
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    calls = []
+
+    def call(service, method, path, rows, *, timeout):
+        assert (service, method, path, timeout) == ("assistant", "POST", "/v1/default/property/shortlists", 5)
+        assert len(rows) == 1
+        assert rows[0].keys() == {"matches", "already_sent", "above_budget"}
+        calls.append(rows)
+        return [["PUN-201"]]  # valid the first time, already sent on the second run
+
+    monkeypatch.setattr(services, "call", call)
+    with caplog.at_level("INFO", logger="src.property_followups"):
+        result = run_due(datetime(2026, 12, 7, 10, 30, tzinfo=IST))
+    assert result[0]["summary"] == "1 shortlist(s) sent"
+    assert "differing=1" in caplog.text
+    assert db.list_leads()[1]["shortlist_sent"] == "PUN-201"
+    with db.connect() as conn:
+        conn.execute("UPDATE leads SET last_nurture_at = ? WHERE thread_id = ?", ("2026-12-07T10:30:00+05:30", "wa-2"))
+    result = run_due(datetime(2026, 12, 14, 10, 30, tzinfo=IST))
+    assert result[0]["summary"] == "1 shortlist(s) sent"
+    assert "using Python" in caplog.text
+    assert "PUN-201" in calls[1][0]["already_sent"]
+    assert set(db.list_leads()[1]["shortlist_sent"].split(",")) == {"PUN-201", "PUN-203"}
+
+
 def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     import sqlite3
     old = tmp_path / "old.db"

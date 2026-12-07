@@ -113,16 +113,16 @@ def test_one_model_failure_never_silences_the_customer_for_good(fail_at):
 def test_a_database_crash_between_a_tool_call_and_its_answer_is_recovered(monkeypatch):
     """The one place a tool call can be left open. Models refuse a history that contains one."""
     from src.graph_nodes import database_query_node as q
-    real = q.search_listings
+    real = q.search
 
     def broken(*a, **k):
         raise sqlite3.OperationalError("database is locked")
-    monkeypatch.setattr(q, "search_listings", broken)
+    monkeypatch.setattr(q, "search", broken)
     model = ScriptedModel(replies=[call("ToSearchAgent", {"request": "a"})], extractions=[Extraction(**EX)])
     g = create_graph(llm=model)
     with pytest.raises(sqlite3.OperationalError):
         run_turn(g, "default:t", ASK)
-    monkeypatch.setattr(q, "search_listings", real)
+    monkeypatch.setattr(q, "search", real)
     model.replies = [AIMessage(content="Hello again.")]
     assert run_turn(g, "default:t", "hello?").reply == "Hello again."
     well_formed(model.seen[-1])
@@ -195,6 +195,77 @@ def test_the_broker_is_told_and_one_broker_never_sees_anothers_traces(monkeypatc
 def test_a_malformed_booking_time_is_rejected_not_crashed():
     model = ScriptedModel(replies=[call("ToAppointmentAgent", {"request": "v"}), book(20261205, 1), book(next_saturday_iso()[0], 2), book(["x"], 3)])
     assert run_turn(create_graph(llm=model), "default:t", "Saturday visit").needs_human
+
+
+def test_pilot_checks_the_visit_day_before_approval_and_slot_again_after_approval(monkeypatch):
+    from src import services
+
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    saturday = next_saturday_iso()[1]
+    seen = []
+
+    def check(service, method, route, payload, *, timeout):
+        assert (service, method, timeout) == ("assistant", "POST", 5)
+        seen.append(route)
+        if route.endswith("/visit-day"):
+            assert payload["weekdays"] == [5] and not payload["tomorrow"]
+            return {"conflict": None if payload["booked"] == saturday[:10] else "The customer said Saturday."}
+        assert route.endswith("/visit-slot")
+        assert payload["occupied"][0]["start"].startswith(saturday)
+        raise services.ServiceError(503, "offline")  # the fallback must still detect the conflict
+
+    monkeypatch.setattr(services, "call", check)
+    model = ScriptedModel(replies=[call("ToAppointmentAgent", {"request": "visit"}), *wrong(1),
+                                   book(saturday, 8), AIMessage(content="That slot is taken.")])
+    graph = create_graph(llm=model)
+    result = run_turn(graph, "default:t", "Saturday visit")
+    assert result.pending[0]["args"]["start_time_ist"] == saturday
+    assert db.list_appointments() == []
+    assert all(route.endswith("/visit-day") for route in seen)
+    db.add_appointment(thread_id="another", customer_name="Earlier buyer", customer_phone=None,
+                       listing_id="BLR-101", start_ist=saturday + ":00+05:30", duration_min=45, mode="site")
+    resume(graph, "default:t", approve=True)
+    assert seen[-1].endswith("/visit-slot")
+    assert len(db.list_appointments()) == 1
+    assert any("That slot is already booked" in str(message) for message in model.seen[-1])
+
+
+def test_slot_suggestions_batch_calendar_reads_and_reuse_snapshot_on_fallback(monkeypatch):
+    from datetime import datetime, timezone
+
+    from src import services
+    from src.util import appointment_tools as visits
+    from src.util.india import IST
+
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
+    monkeypatch.setenv("PROPERTY_RUST_PILOTS", "default")
+    monkeypatch.setenv("PROPERTY_RUST_SHADOW", "default")
+    monkeypatch.setattr(visits, "now_ist", lambda: datetime(2026, 12, 12, 10, tzinfo=IST))
+    db.add_appointment(thread_id="other", customer_name="Existing buyer", listing_id="BLR-101",
+                       start_ist="2026-12-12T11:00:00+05:30", duration_min=45, mode="site")
+    reads = []
+
+    def busy(start, end):
+        reads.append((start.isoformat(), end.isoformat()))
+        return [(datetime(2026, 12, 12, 6, 30, tzinfo=timezone.utc),
+                 datetime(2026, 12, 12, 7, 15, tzinfo=timezone.utc))]
+
+    def unavailable(service, method, path, payload, *, timeout):
+        assert (service, method, timeout) == ("assistant", "POST", 5)
+        assert path == "/v1/default/property/visit-availability"
+        assert payload["occupied"] == [
+            {"start": "2026-12-12T11:00:00", "end": "2026-12-12T11:45:00"},
+            {"start": "2026-12-12T12:00:00", "end": "2026-12-12T12:45:00"},
+        ]
+        return {"starts": ["2026-12-13T10:00:00"]}  # reject a malformed service result
+
+    monkeypatch.setattr(visits.google_calendar, "busy_periods", busy)
+    monkeypatch.setattr(services, "call", unavailable)
+    assert visits.check_availability.invoke({"date": "2026-12-12"}) == (
+        "Free slots on Sat 12 Dec 2026 (IST): 13:00, 14:00, 15:00, 16:00, 17:00, 18:00"
+    )
+    assert reads == [("2026-12-12T11:00:00+05:30", "2026-12-12T18:45:00+05:30")]
 
 
 def test_traces_need_a_key(monkeypatch):

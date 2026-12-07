@@ -88,15 +88,20 @@ _DAYS = [("monday", "somvar", "सोमवार"), ("tuesday", "mangalvar", "�
          ("sunday", "ravivar", "रविवार")]
 
 
-def wrong_day(customer_text: str, booked: date, today: date) -> Optional[str]:
-    """Why a booking date contradicts the customer's words, or None if it doesn't."""
+def requested_days(customer_text: str) -> tuple[list[int], bool]:
     text = customer_text.lower()
     named = [i for i, names in enumerate(_DAYS) if any(n in text for n in names)]
+    return named, bool(re.search(r"\b(tomorrow|kal)\b|कल", text))
+
+
+def wrong_day(customer_text: str, booked: date, today: date) -> Optional[str]:
+    """Why a booking date contradicts the customer's words, or None if it doesn't."""
+    named, tomorrow = requested_days(customer_text)
     if named:
         if booked.weekday() in named:
             return None
         ahead = (named[0] - today.weekday()) % 7 or 7
         return f"The customer said {_DAYS[named[0]][0].title()}; the next one is {(today + timedelta(days=ahead)).isoformat()}."
-    if re.search(r"\b(tomorrow|kal)\b|कल", text) and booked != today + timedelta(days=1):
+    if tomorrow and booked != today + timedelta(days=1):
         return f"The customer said tomorrow, which is {(today + timedelta(days=1)).isoformat()}."
     return None
