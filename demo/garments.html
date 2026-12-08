@@ -146,7 +146,9 @@ nav.tabs button:focus-visible{outline-offset:-3px}
 .composer input{flex:1;border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:var(--canvas);min-width:0}
 .composer .btn{padding:9px 14px}
 
-.scen{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 16px}
+.scen{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:0 0 16px}
+.scen-label{font-size:12px;font-weight:750;color:var(--muted);margin-right:5px}
+@media (max-width:700px){.scen-label{flex-basis:100%;margin-bottom:1px}}
 .scen button{border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:8px 11px;font-size:13px;font-weight:700;transition:background-color .18s,border-color .18s}
 .scen button:hover{border-color:var(--accent)}
 .scen button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
@@ -261,19 +263,19 @@ dialog h2{font-size:22px;margin-bottom:6px}
   </div>
   <div class="wrap">
     <nav class="tabs" role="tablist" aria-label="Sections">
-      <button role="tab" aria-selected="true" data-view="chat">Customer chat</button>
-      <button role="tab" aria-selected="false" data-view="catalogue">Catalogue and photos</button>
-      <button role="tab" aria-selected="false" data-view="campaign">Campaign</button>
-      <button role="tab" aria-selected="false" data-view="plan">Today's plan</button>
-      <button role="tab" aria-selected="false" data-view="checks">Reply checks</button>
-      <button role="tab" aria-selected="false" data-view="how">How it works</button>
+      <button type="button" role="tab" id="tab-chat" aria-controls="view-chat" aria-selected="true" tabindex="0" data-view="chat">Customer chat</button>
+      <button type="button" role="tab" id="tab-catalogue" aria-controls="view-catalogue" aria-selected="false" tabindex="-1" data-view="catalogue">Catalogue and photos</button>
+      <button type="button" role="tab" id="tab-campaign" aria-controls="view-campaign" aria-selected="false" tabindex="-1" data-view="campaign">Campaign</button>
+      <button type="button" role="tab" id="tab-plan" aria-controls="view-plan" aria-selected="false" tabindex="-1" data-view="plan">Today's plan</button>
+      <button type="button" role="tab" id="tab-checks" aria-controls="view-checks" aria-selected="false" tabindex="-1" data-view="checks">Reply checks</button>
+      <button type="button" role="tab" id="tab-how" aria-controls="view-how" aria-selected="false" tabindex="-1" data-view="how">How it works</button>
     </nav>
   </div>
 </header>
 
 <main class="wrap">
   <!-- CHAT -->
-  <section class="view" data-view="chat">
+  <section class="view" id="view-chat" role="tabpanel" aria-labelledby="tab-chat" tabindex="0" data-view="chat">
     <div class="intro">
       <div class="intro-copy">
         <span class="sample" id="modeNote">Sample shop and prices</span>
@@ -283,7 +285,8 @@ dialog h2{font-size:22px;margin-bottom:6px}
       <div class="loom" aria-hidden="true"><span class="thread"></span><span class="thread"></span></div>
     </div>
 
-    <div class="scen" role="group" aria-label="Conversations">
+    <div class="scen" role="group" aria-labelledby="sampleLabel">
+      <span class="scen-label" id="sampleLabel">Sample conversations</span>
       <button type="button" data-scen="rate" aria-pressed="true">Rate and minimum order</button>
       <button type="button" data-scen="photo" aria-pressed="false">"Photo bhejo"</button>
       <button type="button" data-scen="discount" aria-pressed="false">Asks for a discount</button>
@@ -317,7 +320,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
   </section>
 
   <!-- CATALOGUE -->
-  <section class="view" data-view="catalogue" hidden>
+  <section class="view" id="view-catalogue" role="tabpanel" aria-labelledby="tab-catalogue" tabindex="0" data-view="catalogue" hidden>
     <div class="head">
       <div><h2>Your price list, with a photo for each product</h2><p>Customers who ask "photo bhejo" get the right picture straight away. Columns like cost price and supplier stay private.</p></div>
       <div class="row"><label class="btn ghost" for="csvFile" style="cursor:pointer">Upload price list (CSV)</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden></div>
@@ -341,7 +344,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
   </section>
 
   <!-- CAMPAIGN -->
-  <section class="view" data-view="campaign" hidden>
+  <section class="view" id="view-campaign" role="tabpanel" aria-labelledby="tab-campaign" tabindex="0" data-view="campaign" hidden>
     <div class="head"><div><h2>Bring old buyers back before the season</h2><p>Send one WhatsApp message, with a product photo, to customers who agreed to hear from you. Replies come back to the assistant and to you.</p></div></div>
     <div class="two">
       <div class="panel">
@@ -363,7 +366,7 @@ dialog h2{font-size:22px;margin-bottom:6px}
   </section>
 
   <!-- PLAN -->
-  <section class="view" data-view="plan" hidden>
+  <section class="view" id="view-plan" role="tabpanel" aria-labelledby="tab-plan" tabindex="0" data-view="plan" hidden>
     <div class="head"><div><h2>Your day, from one voice note</h2><p>Say "aaj ka plan" on WhatsApp or Telegram. Enquiries the assistant couldn't finish become tasks, so none are lost.</p></div>
       <form class="row" id="taskForm"><label class="field" style="min-width:240px">Add a task<input id="taskTitle" placeholder="Call Rahul about the 500 kurtis"></label><button class="btn" type="submit">Add</button></form>
     </div>
@@ -371,14 +374,14 @@ dialog h2{font-size:22px;margin-bottom:6px}
   </section>
 
   <!-- CHECKS -->
-  <section class="view" data-view="checks" hidden>
+  <section class="view" id="view-checks" role="tabpanel" aria-labelledby="tab-checks" tabindex="0" data-view="checks" hidden>
     <div class="head"><div><h2>What happened to every reply</h2><p>Each reply is sent as written, replaced with your own rows, or handed to you. Customer messages are not stored here.</p></div></div>
     <div class="counts" id="checkCounts" style="margin-bottom:16px"></div>
     <div class="panel tablewrap"><table><thead><tr><th>Time</th><th>Result</th><th>Why</th></tr></thead><tbody id="checkRows"></tbody></table></div>
   </section>
 
   <!-- HOW -->
-  <section class="view" data-view="how" hidden>
+  <section class="view" id="view-how" role="tabpanel" aria-labelledby="tab-how" tabindex="0" data-view="how" hidden>
     <div class="head"><div><h2>How a reply is made</h2><p>The AI writes the words. Your price list decides what may be said.</p></div></div>
     <ol class="flow">
       <li><div><h3>The customer writes, or sends a voice note</h3><p>In English, Hindi or Hinglish, at any hour. Voice notes are turned into text first.</p></div></li>
@@ -735,6 +738,7 @@ $('#liveGo').addEventListener('click', async () => {
 $('#liveOff').addEventListener('click', () => { LIVE.on = false; try { sessionStorage.removeItem('gs-live'); } catch (e) {} $('#liveDlg').close(); setLiveUi(); location.reload(); });
 async function setLiveUi(){
   document.body.classList.toggle('live-on', LIVE.on);
+  $('.scen').hidden = LIVE.on;
   $('#liveLabel').textContent = LIVE.on ? 'Live: ' + $('#shop').value : 'Connect live server';
   $('#modeNote').textContent = LIVE.on ? 'Live test connection' : 'Sample shop and prices';
   $('#campSend').textContent = LIVE.on ? 'Create in the dashboard' : 'Send to sample list';
@@ -778,10 +782,30 @@ async function liveReply(text){
 }
 
 /* ---------- wiring ---------- */
-$$('nav.tabs button').forEach(b => b.addEventListener('click', () => {
-  $$('nav.tabs button').forEach(x => x.setAttribute('aria-selected', x === b)); $$('section.view').forEach(s => s.hidden = s.dataset.view !== b.dataset.view);
+const sectionTabs = $$('nav.tabs [role="tab"]');
+const sectionViews = $$('section.view');
+function selectSection(tab){
+  for (const item of sectionTabs) {
+    const selected = item === tab;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+  }
+  for (const view of sectionViews) view.hidden = view.id !== tab.getAttribute('aria-controls');
   window.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
-}));
+}
+sectionTabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => selectSection(tab));
+  tab.addEventListener('keydown', event => {
+    const last = sectionTabs.length - 1;
+    const positions = {ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last};
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    const next = sectionTabs[positions[event.key]];
+    selectSection(next);
+    next.focus({preventScroll: true});
+    next.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  });
+});
 $$('.scen button').forEach(b => b.addEventListener('click', () => { $$('.scen button').forEach(x => x.setAttribute('aria-pressed', x === b)); if (LIVE.on) { toast('Live mode: type your own message as the customer.'); return; } play(b.dataset.scen); }));
 $('#composer').addEventListener('submit', e => { e.preventDefault(); const t = $('#say').value.trim(); if (!t) return; $('#say').value = ''; LIVE.on ? liveReply(t) : sampleReply(t); });
 $('#shop').addEventListener('input', () => { const v = $('#shop').value || 'Your shop'; $('#ownerName').textContent = v; $('#ownerAv').textContent = v[0].toUpperCase(); try { localStorage.setItem('gs-shop', v); } catch (e) {} });
