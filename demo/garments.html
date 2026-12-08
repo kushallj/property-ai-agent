@@ -31,12 +31,12 @@
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--cotton);color:var(--ink);font:16px/1.55 var(--f-body)}
-h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.12;letter-spacing:-.015em;text-wrap:balance}
+h1,h2,h3{font-family:var(--f-display);margin:0;line-height:1.12;letter-spacing:-.025em;text-wrap:balance}
 p{margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--haldi);outline-offset:2px;border-radius:6px}
-.wrap{max-width:1360px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left))}
+.wrap{max-width:1360px;margin:0 auto;padding-inline:max(clamp(16px,2.6vw,36px),env(safe-area-inset-left))}
 .muted{color:var(--muted)} .small{font-size:14px} .tiny{font-size:13px}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
@@ -62,17 +62,17 @@ nav.tabs button{border:0;background:transparent;padding:7px 14px;border-radius:9
 nav.tabs button[aria-selected="true"]{background:var(--indigo-soft);color:var(--indigo)}
 
 /* intro */
-.intro{padding:28px 0 18px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:end}
-.intro h1{font-size:clamp(30px,4.4vw,52px);font-weight:800;max-width:19ch}
-.intro p{max-width:62ch;color:var(--muted);margin-top:10px}
+.intro{padding:clamp(22px,3vw,40px) 0 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:end}
+.intro h1{font-size:clamp(32px,4vw,54px);font-weight:800;max-width:19ch}
+.intro p{max-width:60ch;color:var(--muted);margin-top:12px;font-size:clamp(16px,1.45vw,18px)}
 .sample{font-size:13px;color:var(--haldi-ink);background:var(--haldi-soft);border-radius:999px;padding:4px 12px;white-space:nowrap}
 
 /* console */
-.console{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr) minmax(280px,340px);gap:18px;align-items:start;padding-bottom:40px}
+.console{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1.22fr) minmax(0,1fr);gap:clamp(12px,1.5vw,22px);align-items:start;padding-bottom:40px}
 @media (max-width:1100px){.console{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.owner{grid-column:1/-1}}
 @media (max-width:720px){
-  .console{grid-template-columns:1fr}.intro{grid-template-columns:1fr}.intro{padding-top:18px}
-  .phone,.owner .phone{height:520px}.desk{min-height:0}
+  .console{grid-template-columns:minmax(0,1fr);gap:16px}.intro{grid-template-columns:minmax(0,1fr);gap:12px}.intro .sample{justify-self:start;white-space:normal}
+  .phone,.owner .phone{height:520px}.console .desk{min-height:0}
   .shopname input{width:12ch}.top .wrap{min-height:52px;gap:8px}.mark{font-size:17px}
 }
 .phone{background:var(--paper);border:1px solid var(--line);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;height:640px;box-shadow:0 18px 40px -24px rgba(38,49,110,.45)}
@@ -83,7 +83,7 @@ nav.tabs button[aria-selected="true"]{background:var(--indigo-soft);color:var(--
 .phone header b{display:block;font-size:15px;line-height:1.2}
 .phone header span{font-size:12.5px;opacity:.8}
 .feed{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;background:var(--chat)}
-.msg{max-width:84%;padding:8px 11px 6px;border-radius:12px;font-size:15px;line-height:1.45;position:relative;white-space:pre-wrap;word-wrap:break-word}
+.msg{max-width:84%;padding:8px 11px 6px;border-radius:12px;font-size:16px;line-height:1.45;position:relative;white-space:pre-wrap;word-wrap:break-word}
 .msg.in{align-self:flex-start;background:var(--in);border-top-left-radius:4px}
 .msg.out{align-self:flex-end;background:var(--out);border-top-right-radius:4px}
 .msg time{display:block;text-align:right;font-size:11px;color:var(--muted);margin-top:2px}
@@ -108,8 +108,8 @@ nav.tabs button[aria-selected="true"]{background:var(--indigo-soft);color:var(--
 .scen button[aria-pressed="true"]{border-color:var(--indigo);background:var(--indigo-soft);color:var(--indigo);font-weight:600}
 
 /* the middle: what the assistant checked */
-.desk{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-panel);padding:18px;display:grid;gap:16px;min-height:640px;align-content:start}
-.desk h2{font-size:21px}
+.desk{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-panel);padding:18px;display:grid;gap:16px;min-height:640px;align-content:start}
+.desk h2{font-size:23px}
 .rail{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 10px;scroll-snap-type:x mandatory}
 .steps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .steps li{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;padding:10px 12px;border-radius:12px;background:var(--wash)}
@@ -516,6 +516,7 @@ function renderPlan(){
 }
 
 /* ---------- running a conversation ---------- */
+const alertedScenarios = new Set();
 let run = 0;
 async function play(key){
   if (LIVE.on) return;
@@ -528,13 +529,22 @@ async function play(key){
     if (s.cust !== undefined) {
       if (s.voice) { const bars = Array.from({length: 26}, (_, i) => `<b style="height:${6 + Math.round(Math.abs(Math.sin(i * 1.7)) * 14)}px"></b>`).join(''); bubble('in', `<span class="voice"><i></i><span class="wave">${bars}</span><span class="tiny muted">0:0${s.voice}</span></span>`); }
       else bubble('in', esc(s.cust));
-      await wait(500); typing(true);
+      await wait(500); if (my !== run) return; typing(true);
     }
     if (s.look) { renderRail(s.look); }
-    if (s.step) { await wait(650); addStep(s.step[0], s.step[1], s.cls); }
-    if (s.bot) { await wait(500); typing(false); bubble('out', (s.photo ? `<span class="photo">${picture(byId(s.photo))}</span>` : '') + esc(s.bot) + (s.caption ? `\n<span class="tiny muted">${esc(s.caption)}</span>` : '')); }
+    if (s.step) { await wait(650); if (my !== run) return; addStep(s.step[0], s.step[1], s.cls); }
+    if (s.bot) { await wait(500); if (my !== run) return; typing(false); bubble('out', (s.photo ? `<span class="photo">${picture(byId(s.photo))}</span>` : '') + esc(s.bot) + (s.caption ? `\n<span class="tiny muted">${esc(s.caption)}</span>` : '')); }
     if (s.check) logCheck(...s.check);
-    if (s.owner) { await wait(600); ownerAlert(s.owner[0], s.owner[1], s.owner[2], s.acts || []); if (s.task) { ownerTasks.push({t: s.task, due: 'Today', done: false}); renderPlan(); } }
+    if (s.owner && !alertedScenarios.has(key)) {
+      await wait(600);
+      if (my !== run) return;
+      ownerAlert(...s.owner, s.acts);
+      alertedScenarios.add(key);
+      if (s.task) {
+        ownerTasks.push({t: s.task, due: 'Today', done: false});
+        renderPlan();
+      }
+    }
   }
   typing(false);
 }
@@ -685,6 +695,7 @@ async function setLiveUi(){
   $('#modeNote').textContent = LIVE.on ? 'Live server: real replies from your price list' : 'Sample shop and sample prices';
   $('#campSend').textContent = LIVE.on ? 'Create in the dashboard' : 'Send to sample list';
   if (!LIVE.on) return;
+  ++run;
   $('#feed').innerHTML = ''; $('#steps').innerHTML = '<li class="empty" style="display:block">Type as a customer. Each reply\'s check result appears here.</li>';
   bubble('sys', 'Live: messages go to your real assistant. Nothing is sent on WhatsApp from this page.');
   $('#custAv').textContent = 'D'; $('#custName').textContent = 'Demo customer'; $('#custSub').textContent = 'This page';
