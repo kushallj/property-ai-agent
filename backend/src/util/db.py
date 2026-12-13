@@ -30,6 +30,31 @@ LISTING_COLUMNS = ["listing_id", "project", "builder", "locality", "city", "stat
                    "ready_to_move", "possession", "rera_id", "amenities", "highlight"]
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS materials (
+    tenant TEXT, name TEXT, price INTEGER, moq INTEGER, unit TEXT, PRIMARY KEY(tenant,name)
+);
+CREATE TABLE IF NOT EXISTS instagram_inbox (
+    tenant TEXT, mid TEXT, account TEXT, sender TEXT, message TEXT, received INTEGER,
+    state TEXT DEFAULT 'waiting', attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0,
+    reply TEXT, PRIMARY KEY(tenant, mid)
+);
+CREATE INDEX IF NOT EXISTS ig_due ON instagram_inbox(state,due);
+CREATE TABLE IF NOT EXISTS price_sheets (tenant TEXT PRIMARY KEY, sheet TEXT);
+CREATE TABLE IF NOT EXISTS answers (
+    tenant TEXT, question TEXT, answer TEXT, approved INTEGER DEFAULT 0, seen INTEGER DEFAULT 1,
+    hits INTEGER DEFAULT 0, updated INTEGER, PRIMARY KEY (tenant, question)
+);
+CREATE TABLE IF NOT EXISTS prospect_lists (
+    id INTEGER PRIMARY KEY, tenant TEXT, name TEXT, query TEXT, page INTEGER DEFAULT 0,
+    updated INTEGER, UNIQUE(tenant, name, query)
+);
+CREATE TABLE IF NOT EXISTS prospects (
+    list_id INTEGER, url TEXT, title TEXT, snippet TEXT, found INTEGER, PRIMARY KEY(list_id, url)
+);
+CREATE TABLE IF NOT EXISTS social_drafts (
+    id INTEGER PRIMARY KEY, tenant TEXT, caption TEXT, image TEXT, state TEXT, remote_id TEXT,
+    created INTEGER, UNIQUE(tenant, caption, image)
+);
 CREATE TABLE IF NOT EXISTS tenants (
     id TEXT PRIMARY KEY, name TEXT, assistant_name TEXT, broker_whatsapp TEXT, whatsapp_phone_number_id TEXT,
     whatsapp_token TEXT, whatsapp_business_account_id TEXT, whatsapp_app_secret TEXT, daily_limit INTEGER,
@@ -89,6 +114,7 @@ CREATE INDEX IF NOT EXISTS idx_traces_tenant ON turn_traces (tenant_id, id);
 # Columns added after the first release. Older databases get them on first connect;
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
+    "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
     "tenants": {"business_type": "TEXT DEFAULT 'real_estate'"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},

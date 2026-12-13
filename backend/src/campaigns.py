@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 STOP_WORDS = {"stop", "unsubscribe", "stop promotions", "opt out", "optout", "band karo", "no more messages"}
 START_WORDS = {"start", "subscribe", "start promotions"}
 # Meta Cloud API error codes (https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes)
-RETRYABLE = {1, 2, 4, 80007, 130429, 131048, 131056}  # network, throttling, rate limits
+RETRYABLE = {1, 2, 4, 429, 80007, 130429, 131048, 131056}
 PAUSE_CAMPAIGN = {10, 190, 200, 131031, 132000, 132001, 132005, 132007, 132012, 132015, 132016}  # auth / template problems
 STATUS_RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3, "replied": 4}
 MAX_ATTEMPTS = 5
@@ -294,7 +295,12 @@ def tick(now: Optional[datetime] = None, sender: Callable = send_template, sleep
         by_tenant.setdefault(c["tenant_id"] or DEFAULT, []).append(c)
     total = 0
     for tenant_id, camps in by_tenant.items():
-        total += _tick_tenant(_t(tenant_id), camps, now, sender, sleep, batch)
+        try:
+            t = _t(tenant_id)
+            if t.status == "active":
+                total += _tick_tenant(t, camps, now, sender, sleep, batch)
+        except Exception:
+            logger.exception("Campaign processing failed for tenant %s", tenant_id)
     return total
 
 
@@ -318,11 +324,14 @@ def _tick_tenant(t: Tenant, running: list[dict], now: datetime, sender: Callable
                 "SELECT * FROM campaign_recipients WHERE campaign_id = ? AND status = 'queued' "
                 "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id LIMIT ?",
                 (c["id"], now.isoformat(timespec="seconds"), min(batch, remaining)))]
-            waiting = conn.execute("SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = ? AND status = 'queued'",
+            conn.execute("""UPDATE campaign_recipients SET status='failed',error='Delivery uncertain. Verify before resending.'
+                         WHERE campaign_id=? AND status='sending' AND next_attempt_at<=?""",
+                         (c["id"], now.isoformat(timespec="seconds")))
+            waiting = conn.execute("SELECT COUNT(*) FROM campaign_recipients WHERE campaign_id = ? AND status IN ('queued','sending')",
                                    (c["id"],)).fetchone()[0]
         if waiting == 0:
             with db.connect() as conn:
-                conn.execute("UPDATE campaigns SET status = 'completed', note = '', finished_at = ? WHERE id = ?",
+                conn.execute("UPDATE campaigns SET status = 'completed', note = '', finished_at = ? WHERE id = ? AND status='running'",
                              (now.isoformat(timespec="seconds"), c["id"]))
             continue
         _note(c["id"], "")
@@ -330,20 +339,31 @@ def _tick_tenant(t: Tenant, running: list[dict], now: datetime, sender: Callable
             if is_opted_out(r["phone"], t.id):
                 _update(r["id"], status="opted_out")
                 continue
-            ok, wamid, code, err = send(r["phone"], c["template_name"], c["language"], json.loads(r["params_json"]), c["header_image_url"])
+            with db.connect() as conn:
+                claimed = conn.execute("""UPDATE campaign_recipients SET status='sending',next_attempt_at=?
+                    WHERE id=? AND status='queued' AND attempts=?
+                    AND EXISTS (SELECT 1 FROM campaigns WHERE id=? AND status='running')""",
+                    ((now + timedelta(minutes=5)).isoformat(timespec="seconds"), r["id"], r["attempts"], c["id"]))
+                if not claimed.rowcount:
+                    continue
+            try:
+                ok, wamid, code, err = send(r["phone"], c["template_name"], c["language"], json.loads(r["params_json"]), c["header_image_url"])
+            except Exception:
+                logger.exception("Uncertain delivery for recipient %s", r["id"])
+                ok, wamid, code, err = False, None, None, "Delivery uncertain. Verify before resending."
             attempts = (r["attempts"] or 0) + 1
             if ok:
-                _update(r["id"], status="sent", wamid=wamid, sent_at=now.isoformat(timespec="seconds"), attempts=attempts, error=None)
+                _update(r["id"], status="sent", wamid=wamid, sent_at=now.isoformat(timespec="seconds"), attempts=attempts, error=None, next_attempt_at=None)
                 db.add_usage(t.id, "template_messages")
                 sent_total += 1
                 remaining -= 1
             elif code in PAUSE_CAMPAIGN:
-                _update(r["id"], attempts=attempts, error=f"{code}: {err}")
+                _update(r["id"], status="queued", next_attempt_at=None, attempts=attempts, error=f"{code}: {err}")
                 set_status(c["id"], "paused", f"Paused by Meta error {code}: {err}. Fix the template or token, then resume.")
                 break
             elif code in RETRYABLE and attempts < MAX_ATTEMPTS:
-                retry_at = now + timedelta(minutes=2 ** attempts)
-                _update(r["id"], attempts=attempts, error=f"{code}: {err} (retrying)", next_attempt_at=retry_at.isoformat(timespec="seconds"))
+                retry_at = now + timedelta(seconds=random.uniform(60, 90) * 2 ** attempts)
+                _update(r["id"], status="queued", attempts=attempts, error=f"{code}: {err} (retrying)", next_attempt_at=retry_at.isoformat(timespec="seconds"))
                 break  # Meta is throttling: stop this batch and let the next tick continue
             else:
                 _update(r["id"], status="failed", attempts=attempts, error=f"{code}: {err}")

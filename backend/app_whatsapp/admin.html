@@ -51,6 +51,23 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
 .ph .btns{display:flex;gap:4px;flex-wrap:wrap}.ph button{padding:4px 8px;font-size:12px}
 .bubble img{display:block;max-width:220px;border-radius:8px;margin-top:6px}
 [hidden]{display:none!important}
+#desk{gap:16px;border-top:4px solid var(--brand);min-width:0}
+#desk nav{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
+#desk nav button{background:transparent;color:var(--muted)}
+#desk nav button[aria-pressed=true]{background:var(--brand-soft);color:var(--ink)}
+#desk section,#desk form{display:grid;gap:12px;min-width:0}
+#desk h2{font-size:19px;letter-spacing:-.4px}
+#desk label{font-size:14px;min-width:min(160px,100%)}
+#desk button,#desk input,#desk select{min-height:42px}
+#desk p{margin:0;max-width:75ch}
+#desk .entry{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}
+#desk .entry span{flex:1 1 220px;overflow-wrap:anywhere;white-space:pre-line}
+#desk .entry small{display:block;color:var(--muted);margin-top:3px}
+#desk .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#desk .controls select{width:auto}
+#desk output{overflow-wrap:anywhere;white-space:pre-line}
+.wrap,#app,.card{min-width:0}
+@media(max-width:540px){#desk nav{display:grid;grid-template-columns:1fr 1fr}#desk input,#desk textarea{font-size:16px}#desk button{padding:8px 10px}.wrap{padding:12px}.card{padding:12px}}
 </style>
 </head>
 <body>
@@ -69,6 +86,55 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
   </div>
 
   <div id="app" hidden style="display:grid;gap:16px">
+    <div class="card" id="desk">
+      <nav aria-label="Business tools">
+        <button data-panel="catalogue">Catalogue</button><button data-panel="research">Find prospects</button>
+        <button data-panel="instagram">Instagram</button><button data-panel="answers">Saved replies</button>
+      </nav>
+      <section id="catalogue" hidden>
+        <div class="row" style="justify-content:space-between"><h2 id="catalogueTitle">Edit catalogue</h2>
+          <div class="controls"><select id="speechLocale" aria-label="Voice language"><option value="en-IN">English (India)</option><option value="hi-IN">हिन्दी</option></select>
+          <button id="dictate" class="ghost">Speak details</button></div>
+        </div>
+        <p id="example" class="muted"></p><output id="transcript"></output>
+        <form id="editItem">
+          <div class="row"><label>Choose an item<select id="existing"></select></label><label>Name<input name="name" required maxlength="100"></label></div>
+          <div class="row"><label>Price in ₹<input name="price" type="number" min="1" required></label>
+          <label id="minOrder">Minimum order<input name="moq" type="number" min="1"></label>
+          <label id="unitLabel">Unit<input name="unit" placeholder="sq ft, sheet, roll" maxlength="40"></label>
+          <label class="property">Listing ID<input name="listing_id"></label>
+          <label class="property">Bedrooms<input name="bhk" type="number" min="1" max="100"></label></div>
+          <div class="row property"><label>Locality<input name="locality"></label><label>City<input name="city"></label></div>
+          <div class="row property"><label>Carpet area in sq ft<input type="number" name="carpet_sqft" min="1" required></label>
+          <label>Possession<input name="possession" placeholder="Ready to move or month and year" required></label>
+          <label>Builder<input name="builder"></label><label>RERA number<input name="rera_id"></label></div>
+          <div class="controls"><button id="saveItem">Save changes</button><button type="button" class="ghost" id="reloadItems">Reload</button></div>
+        </form>
+      </section>
+      <section id="research" hidden>
+        <h2>Find businesses for a campaign</h2>
+        <form id="findBusinesses"><div class="row"><label>Campaign name<input name="name" required maxlength="90"></label>
+        <label style="flex:2">Search the web<input name="query" minlength="3" maxlength="350" required></label></div>
+        <div class="controls"><button>Search and save</button><button type="button" id="suggestQuery" class="ghost">Use example search</button></div></form>
+        <p class="muted">Use quotes for phrases, OR for alternatives and a minus sign to exclude a term. Review sources and confirm consent before adding contacts to a send list.</p>
+        <div id="researchRows"></div><div id="sourcePreview"></div>
+      </section>
+      <section id="instagram" hidden>
+        <h2>Prepare an Instagram post</h2><p class="muted" id="igConnection"></p>
+        <form id="postForm"><label>Caption<textarea name="caption" required maxlength="2200"></textarea></label>
+        <div class="controls"><button class="ghost" type="button" id="suggestPost">Write from selected item</button><button class="ghost" type="button" id="checkPost">Check caption</button></div>
+        <output id="postTips"></output><label>Public photo link<input type="url" name="image" required placeholder="https://…"></label>
+        <div><button>Save draft</button></div></form><div id="socialRows"></div>
+        <div class="row"><h2>Direct messages</h2><button class="ghost" id="refreshInbox">Refresh</button></div><div id="dmRows"></div>
+      </section>
+      <section id="answers" hidden>
+        <h2>Teach your assistant</h2><p class="muted">Review suggested answers before reuse. Approved replies match the same question for 30 days or until your catalogue changes. Keep personal details out of replies.</p>
+        <form id="answerForm"><label>Common question<input name="question" required maxlength="160" placeholder="What are your opening hours?"></label>
+        <label>Answer for all customers<textarea name="answer" required maxlength="600"></textarea></label>
+        <div><button>Approve reply</button></div></form><div id="answerRows"></div>
+      </section>
+      <output id="ownerStatus" role="status" hidden></output>
+    </div>
     <div class="card">
       <div class="row" style="justify-content:space-between;align-items:center"><h2>Try your assistant</h2><button class="ghost" id="chatNew">New chat</button></div>
       <p class="muted small" style="margin:0">Chat as a customer would. Every reply is checked against your own listings or price list before it is sent.</p>
@@ -156,11 +222,12 @@ $('#key').value = KEY;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', 'X-API-Key': KEY, ...(opts.headers || {})}});
-  if (!r.ok) { let d; try { d = (await r.json()).detail; } catch (e) { d = r.statusText; } throw new Error(d || ('Error ' + r.status)); }
+  if (!r.ok) { let d; try { d = (await r.json()).detail; } catch (e) { d = r.statusText; } if (Array.isArray(d)) d = d.map(x => x.loc.at(-1) + ' — ' + x.msg).join(', '); throw new Error(d || ('Error ' + r.status)); }
   return (r.headers.get('content-type') || '').includes('json') ? r.json() : r.text();
 }
 
 $('#connect').onclick = async () => {
+  $('#app').hidden = true;
   KEY = $('#key').value.trim(); sessionStorage.setItem('adminKey', KEY);
   try { await loadAll(); $('#keyMsg').hidden = true; $('#app').hidden = false; }
   catch (e) { $('#keyMsg').textContent = e.message; $('#keyMsg').hidden = false; }
@@ -172,10 +239,12 @@ const OUTCOME = {passed: 'Sent as written', replaced: 'Replaced with your facts'
 let ME = {}, chatId = 'dash-' + Math.random().toString(36).slice(2, 8);
 async function loadAll() {
   ME = await api('/me');
+  openDesk(ME);
   const garments = ME.business_type === 'garments';
   $('#title').textContent = ME.name || 'Business Dashboard';
   $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = $('#yCard').hidden = !garments;
-  $('#chatText').placeholder = garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
+  $('#chatText').placeholder = ME.business_type === 'construction' ? 'JSW Coloron' :
+    garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
   loadTraces(); if (garments) { loadTasks(); loadPhotos(); loadKyc(); }
   const data = await api('/campaigns');
   $('#limits').textContent = `${data.firm || ''} · Daily limit ${data.daily_limit} people · sending ${data.sending_hours}`;
@@ -292,6 +361,8 @@ $('#kUpload').onclick = async () => {
   const f = $('#kFile').files[0]; if (!f) return $('#kMsg').innerHTML = '<div class="msg bad">Choose a CSV file first.</div>';
   try {
     const r = await api('/knowledge', {method: 'POST', body: JSON.stringify({id: 'price-list', title: 'Price list', csv: await f.text()})});
+    loadItems().catch(e => statusText(e.message, true));
+    loadPhotos();
     const hidden = (r.degraded || []).filter(x => x.startsWith('private column'));
     $('#kMsg').innerHTML = `<div class="msg ok">${r.entries} products loaded.${hidden.length ? ' Kept private: ' + esc(hidden.map(x => x.split(': ')[1]).join(', ')) + '.' : ''}</div>`;
   } catch (e) { $('#kMsg').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
@@ -374,7 +445,8 @@ $('#pFile').onchange = async () => {
 };
 $('#optAdd').onclick = async () => { try { await api('/opt-outs', {method: 'POST', body: JSON.stringify({phone: $('#optPhone').value})}); $('#optPhone').value = ''; loadAll(); } catch (e) { alert(e.message); } };
 setInterval(() => { if (!$('#app').hidden) api('/campaigns').then(d => renderList(d.campaigns)).catch(() => {}); }, 10000);
-if (KEY) $('#connect').click();
 </script>
+<script src="/owner.js"></script>
+<script>if (KEY) $('#connect').click();</script>
 </body>
 </html>

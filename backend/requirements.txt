@@ -11,6 +11,7 @@ python-dotenv==1.2.4
 fastapi==0.165.0
 uvicorn==0.54.0
 httpx==0.28.1
+ddgs==9.16.1
 
 # Optional Google Calendar sync
 google-api-python-client==2.202.0

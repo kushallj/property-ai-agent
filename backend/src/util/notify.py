@@ -92,8 +92,10 @@ def send_template(to: str, template_name: str, language: str, body_params: list[
     try:
         r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
                        headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=20)
-    except httpx.HTTPError as exc:
-        return False, None, 1, f"Network error: {exc}"  # code 1 is treated as temporary and retried
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        return False, None, 1, "Could not connect"
+    except httpx.HTTPError:
+        return False, None, None, "Delivery uncertain. Check Meta before resending."
     data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.status_code == 200 and data.get("messages"):
         return True, data["messages"][0]["id"], None, ""

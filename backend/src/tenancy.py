@@ -23,7 +23,7 @@ DEFAULT = db.DEFAULT_TENANT
 EDITABLE = ("name", "assistant_name", "broker_whatsapp", "whatsapp_phone_number_id", "whatsapp_token",
             "whatsapp_business_account_id", "whatsapp_app_secret", "daily_limit", "ai_monthly_limit",
             "campaign_hours", "status", "notes", "business_type")
-BUSINESS_TYPES = ("real_estate", "garments")  # a type is listed only once it has been built and tested
+BUSINESS_TYPES = ("real_estate", "garments", "construction")
 SECRETS = ("whatsapp_token", "whatsapp_app_secret")
 
 
@@ -47,7 +47,7 @@ class Tenant:
 
     @property
     def uses_services(self) -> bool:
-        return (self.business_type or "real_estate") != "real_estate"
+        return self.business_type == "garments"
 
     @property
     def is_default(self) -> bool:

@@ -38,7 +38,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import campaigns, services, tenancy, trace
+from src import business, campaigns, services, tenancy, trace
+from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
+from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
@@ -95,17 +97,21 @@ async def lifespan(_app):
     tenancy.ensure_default()
     db.ensure_listings()
     stops = []
+    if os.getenv("INSTAGRAM_ACCOUNTS"):
+        stops.append(instagram.start(handle_customer))
     if os.getenv("ROUTINES_ENABLED", "1") != "0":
         from src.routines import start_background
         stops.append(start_background())
     if os.getenv("CAMPAIGNS_ENABLED", "1") != "0":
         stops.append(campaigns.start_worker())
+        stops.append(business.start_research())
     yield
     for stop in stops:
         stop.set()
 
 
 app = FastAPI(title="Real estate AI agent (India)", lifespan=lifespan)
+app.add_api_route("/instagram/webhook", instagram.callback, methods=["GET", "POST"])
 # Browsers only let a web page call this server from the sites listed here (the pitch demo).
 # Every data endpoint still needs a key; this only lets the browser send the request.
 app.add_middleware(
@@ -158,6 +164,30 @@ LIMIT_REPLY = "Thanks for your message! Our team will get back to you shortly."
 
 def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], message_id: str = "") -> dict:
     """Run one turn for one broker; message the customer and, if needed, ask the broker for approval."""
+    answer = business.lookup(t.id, text)
+    if answer:
+        if reply_to:
+            send_whatsapp(reply_to, answer, t)
+        return {"reply": answer, "approval_code": None, "lead_score": {}, "approval_summary": None,
+                "criteria": {}, "lead": lead, "matches": [], "needs_human": False, "cached": True}
+    result = _customer_turn(t, thread_id, text, lead, reply_to, message_id)
+    try:
+        business.learn(t.id, text, result)
+    except sqlite3.Error:
+        logger.exception("Could not save a suggested FAQ")
+    return result
+
+
+def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
+    if t.business_type == "construction":
+        answer = business.material_answers(t.id).get(business.normalize(text))
+        if not answer:
+            notify_broker(f"Material enquiry from {lead.get('name') or thread_id}: {text[:300]}", t)
+        reply = answer or "Please share the material, site city, quantity and date needed for a team quote."
+        if reply_to:
+            send_whatsapp(reply_to, reply, t)
+        return {"reply": reply, "approval_code": None, "lead_score": {}, "approval_summary": None,
+                "criteria": {}, "lead": lead, "matches": [], "needs_human": not answer}
     usage = db.get_usage(t.id)
     if t.ai_monthly_limit and usage["ai_turns"] >= t.ai_monthly_limit:
         # Over the plan's AI allowance: answer politely, alert the broker, skip the AI call.
@@ -439,7 +469,9 @@ def listings(t: Tenant = Depends(current_tenant)):
 def upload_listings(body: CsvIn, t: Tenant = Depends(current_tenant)):
     """Replace this broker's inventory with a CSV (same columns as data/india_listings.csv)."""
     try:
-        return {"loaded": db.replace_listings(t.id, body.csv)}
+        loaded = db.replace_listings(t.id, body.csv)
+        business.invalidate(t.id)
+        return {"loaded": loaded}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -485,12 +517,12 @@ async def service_error(_request: Request, exc: services.ServiceError):
 
 @protected.post("/knowledge")
 def add_knowledge(body: DocIn, t: Tenant = Depends(current_tenant)):
-    return services.call("knowledge", "POST", f"/v1/{t.id}/docs", body.model_dump(exclude_none=True), timeout=300)
+    return save_sheet(t, body.model_dump(exclude_none=True))
 
 
 @protected.delete("/knowledge/{doc_id}")
 def delete_knowledge(doc_id: str, t: Tenant = Depends(current_tenant)):
-    return services.call("knowledge", "DELETE", f"/v1/{t.id}/docs/{quote(doc_id, safe='')}")
+    return remove_sheet(t, doc_id)
 
 
 MAX_PHOTO = 15_000_000
@@ -752,7 +784,7 @@ def platform_create_tenant(body: TenantIn):
         t, key = tenancy.create(body.name, body.id, **fields)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    if body.sample_listings:
+    if body.sample_listings and t.business_type == "real_estate":
         db.load_listings(tenant_id=t.id)
     return {**tenancy.summary(t), "api_key": key}
 
@@ -798,6 +830,26 @@ def platform_tenant_status(tenant_id: str, action: str):
 
 
 # ---------- pages ----------
+@app.get("/owner.js", include_in_schema=False)
+def owner_js():
+    return FileResponse(Path(__file__).with_name("owner.js"), media_type="text/javascript")
+
+
+@app.get("/stellrone/approved")
+def public_answers(authorization: str = Header(default="")):
+    token = os.getenv("STELLRONE_READ_TOKEN")
+    if not token or not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "Read token required")
+    t = tenancy.get("stellrone")
+    if not t or t.status != "active" or t.business_type != "construction":
+        raise HTTPException(404, "Materials account unavailable")
+    with db.connect() as conn:
+        answers = dict(conn.execute("""SELECT question,answer FROM answers
+            WHERE tenant=? AND approved=1 AND updated>?""", (t.id, int(time.time()) - 30 * 86400)))
+    return JSONResponse({"answers": answers, "materials": business.material_answers(t.id)},
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/admin", include_in_schema=False)
 def admin_page():
     """Broker campaign dashboard. The page holds no data itself; it asks for the broker's key."""
@@ -810,5 +862,6 @@ def platform_page():
     return FileResponse(Path(__file__).with_name("platform.html"), media_type="text/html")
 
 
+protected.include_router(owner_routes(current_tenant))
 app.include_router(protected)
 app.include_router(platform)
