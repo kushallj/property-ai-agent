@@ -37,6 +37,18 @@ customer message
 Score rubric: Timeline 25 · Budget fit 20 · Financing 15 · Buying intent 20 · Contact info 10 · Engagement 10.
 Hot ≥ 75, Warm 50–74, Cold < 50. Edit `src/util/lead_scoring.py` to tune it for a client.
 
+## Set up a new business in ten minutes
+
+Open `https://<your-server>/start` with `ADMIN_API_KEY`, paste whatever the business already has (WhatsApp Business profile,
+visiting card, price list, in Hindi or English) and press **Open the office**. Then the owner scans one QR code to connect
+WhatsApp through Kapso (no Meta Tech Provider review on your side; they can keep the WhatsApp Business app on the number), and
+optionally another to make their own Telegram bot in two taps. A test chat and a stopwatch finish it. The owner watches their
+agents at `/office` with their own key. Every missed call can become a WhatsApp (`/missed-call/<id>?token=…`).
+
+Settings: `PUBLIC_URL`, `KAPSO_API_KEY`, `KAPSO_WEBHOOK_SECRET`, `TELEGRAM_MANAGER_BOT_TOKEN`, `TELEGRAM_MANAGER_BOT_USERNAME`,
+`TELEGRAM_WEBHOOK_SECRET`, `MISSED_CALL_TEMPLATE`. Step-by-step, with what to say in Hindi: [docs/onboarding-playbook.md](../docs/onboarding-playbook.md).
+Code: `src/onboarding.py`, `src/kapso.py`, `src/telegram_bots.py`, `src/missed_calls.py`, `src/office.py`, `app_whatsapp/start.py`.
+
 ## Many brokers on one server
 
 One deployment serves every broker you sell to. Each broker has their own firm name, assistant name,

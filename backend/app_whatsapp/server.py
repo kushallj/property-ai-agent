@@ -11,7 +11,8 @@ Who is who:
 
 Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /approvals, /campaigns,
 /opt-outs, /listings, /routines, /me, /today, /messages, /payments.  Platform endpoints: /platform/tenants...
-Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
+Pages: /admin (broker campaign dashboard), /platform (add and manage brokers), /start (set up a new business in minutes),
+/office (the business's agents at their desks). Quick-start, Kapso, Telegram and missed-call routes are in start.py.
 """
 import asyncio
 import csv
@@ -41,6 +42,7 @@ from pydantic import BaseModel
 from src import backup, business, campaigns, inbox, lead_fit, services, tenancy, trace, triage
 from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
 from app_whatsapp.desk import desk_routes
+from app_whatsapp.start import start_routes
 from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
@@ -352,6 +354,9 @@ async def receive(request: Request, background: BackgroundTasks):
 def route_voice(tenant_id: str, sender: str, media_id: str, profile_name: Optional[str], message_id: str) -> None:
     t = tenancy.get(tenant_id)
     if not t:
+        return
+    if t.via_kapso:  # the Kapso key must never be sent to Meta's media host
+        send_whatsapp(sender, "Sorry, I can read text messages only for now. Please type your question.", t)
         return
     try:
         text = services.transcribe(*services.whatsapp_voice(media_id, t.wa_token())).strip()
@@ -933,3 +938,4 @@ protected.include_router(owner_routes(current_tenant))
 protected.include_router(desk_routes(current_tenant))
 app.include_router(protected)
 app.include_router(platform)
+app.include_router(start_routes(current_tenant, require_platform, handle_customer, route_inbound))
