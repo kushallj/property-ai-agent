@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from typing import Any, Callable, Optional
 
 import httpx
@@ -29,6 +30,7 @@ from src import onboarding, tenancy
 from src.util import db
 
 logger = logging.getLogger(__name__)
+RETRY_SECONDS = 3
 API = "https://api.telegram.org"
 
 
@@ -97,6 +99,11 @@ def links(t: tenancy.Tenant) -> dict:
     """The two ways for the owner to make their bot. Both need only their phone."""
     if not enabled():
         raise TelegramError("Telegram isn't set up on this server. Add TELEGRAM_MANAGER_BOT_TOKEN and TELEGRAM_MANAGER_BOT_USERNAME.", 503)
+    from src.kapso import KapsoError, public_url
+    try:
+        public_url()  # the new bot's webhook needs it, so say so now rather than after the owner has made the bot
+    except KapsoError as exc:
+        raise TelegramError(exc.detail, 503) from exc
     # A fresh code each time: one that was seen or scanned earlier stops working, and so does the button sent to whoever
     # scanned it. If that was the owner, the manager bot tells them to scan the new code and tap the button again.
     code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
@@ -164,12 +171,26 @@ def on_manager_update(update: dict) -> Optional[str]:
                 except TelegramError:
                     pass
             return None
+        for attempt in (1, 2):  # Telegram's second notice for this bot is dropped above, so retry here
+            try:
+                _connect(tid, bot, user.get("id"))
+                return tid
+            except TelegramError as exc:
+                if attempt == 1:
+                    time.sleep(RETRY_SECONDS)
+                    continue
+                logger.error("Couldn't connect the new bot for %s: %s", tid, exc.detail)
+            except Exception:
+                logger.exception("Couldn't connect the new bot for %s", tid)
+            break
         try:
-            _connect(tid, bot, user.get("id"))
+            call(token, "sendMessage", {"chat_id": user.get("id"), "text":
+                 f"Telegram didn't answer while I was connecting @{bot.get('username')} to your business. Please wait a minute, "
+                 f"scan the QR code on the setup screen again and tap the button. You can delete @{bot.get('username')} in @BotFather.\n"
+                 f"बॉट जोड़ते समय Telegram ने जवाब नहीं दिया। एक मिनट बाद सेटअप स्क्रीन का QR कोड फिर से स्कैन करके बटन दबाइए।"})
         except TelegramError:
-            db.release_message(f"tg:newbot:{bot['id']}")  # Telegram's second notice for this bot tries again
-            raise
-        return tid
+            pass
+        return None
     text = (msg.get("text") or "").strip()
     m = re.fullmatch(r"/start\s+ob-([A-Za-z0-9]{6,20})", text)
     chat = (msg.get("chat") or {}).get("id")

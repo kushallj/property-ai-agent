@@ -258,20 +258,31 @@ def test_the_morning_briefing_leaves_out_test_chats(client, temp_db):
     assert len(routines._briefing_check(office.now_ist(), tenancy.get(t.id))[0]["pending"]) == 1
 
 
-def test_a_bot_whose_first_connect_failed_is_connected_by_telegrams_second_notice(client, temp_db, manager, monkeypatch):
+def test_a_new_bot_is_retried_once_and_the_owner_is_told_if_it_still_fails(client, temp_db, manager, monkeypatch):
+    monkeypatch.setattr(telegram_bots, "RETRY_SECONDS", 0)
     body, _ = setup_shop(client)
     t = tenancy.get(body["tenant"])
     scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
     real = manager.post
+    failures = {"left": 1}
 
     def flaky(url, json=None, **kw):
-        if url.endswith("/getManagedBotToken") and not getattr(flaky, "failed", False):
-            flaky.failed = True
+        if url.endswith("/getManagedBotToken") and failures["left"]:
+            failures["left"] -= 1
             raise httpx.ConnectTimeout("slow")
         return real(url, json=json, **kw)
     monkeypatch.setattr(telegram_bots.httpx, "post", flaky)
-    with pytest.raises(telegram_bots.TelegramError):
-        made_bot(42, "balaji_bot")
-    service_message = {"message": {"from": {"id": 42}, "chat": {"id": 42, "type": "private"},
-                                   "managed_bot_created": {"bot": {"id": 1042, "username": "balaji_bot"}}}}
-    assert telegram_bots.on_manager_update(service_message) == t.id
+    assert made_bot(42, "balaji_bot") == t.id  # the retry worked
+
+    other, _ = setup_shop(client, text="Kanak Jewellers\nKarol Bagh, Delhi\nCall 9811099999")
+    scan(telegram_bots.links(tenancy.get(other["tenant"]))["start"].split("ob-")[1], 43)
+    failures["left"] = 2
+    assert made_bot(43, "kanak_bot") is None
+    assert "Telegram didn't answer" in manager.calls[-1][2]["text"]
+
+
+def test_the_telegram_qr_needs_the_servers_public_address(client, temp_db, manager, monkeypatch):
+    body, _ = setup_shop(client)
+    monkeypatch.setenv("PUBLIC_URL", "http://not-https.example")
+    r = client.post(f"/platform/onboarding/{body['tenant']}/telegram-link", headers=PLATFORM)
+    assert r.status_code == 503 and "PUBLIC_URL" in r.json()["detail"]
