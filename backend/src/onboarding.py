@@ -404,7 +404,7 @@ def _welcome(tenant_id: str, seconds: int) -> None:
 
 
 def save(tenant_id: str, **fields) -> None:
-    allowed = {"kapso_customer_id", "setup_link_id", "setup_link_url", "telegram_code", "telegram_code_by", "telegram_user", "telegram_prev_user", "language"}
+    allowed = {"kapso_customer_id", "setup_link_id", "setup_link_url", "telegram_code", "telegram_code_by", "telegram_user", "language"}
     changes = {k: v for k, v in fields.items() if k in allowed}
     if changes:
         with db.connect() as conn:
@@ -426,13 +426,6 @@ def by_telegram_code(code: str) -> Optional[str]:
 def forget_telegram_user(user_id: int) -> None:
     with db.connect() as conn:
         conn.execute("UPDATE onboarding SET telegram_user = NULL WHERE telegram_user = ?", (user_id,))
-
-
-def by_previous_telegram_user(user_id: int) -> Optional[str]:
-    """The business whose code this person scanned before someone asked for a new one."""
-    with db.connect() as conn:
-        r = conn.execute("SELECT tenant_id FROM onboarding WHERE telegram_prev_user = ? ORDER BY started_at DESC", (user_id,)).fetchone()
-    return r[0] if r else None
 
 
 def by_telegram_user(user_id: int) -> Optional[str]:

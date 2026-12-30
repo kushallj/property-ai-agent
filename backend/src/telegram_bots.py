@@ -21,14 +21,12 @@ import logging
 import os
 import re
 import secrets
-from datetime import timedelta
 from typing import Any, Callable, Optional
 
 import httpx
 
 from src import onboarding, tenancy
 from src.util import db
-from src.util.india import now_ist
 
 logger = logging.getLogger(__name__)
 API = "https://api.telegram.org"
@@ -100,11 +98,9 @@ def links(t: tenancy.Tenant) -> dict:
     if not enabled():
         raise TelegramError("Telegram isn't set up on this server. Add TELEGRAM_MANAGER_BOT_TOKEN and TELEGRAM_MANAGER_BOT_USERNAME.", 503)
     # A fresh code each time: one that was seen or scanned earlier stops working, and so does the button sent to whoever
-    # scanned it. If that was the owner, the manager bot tells them to scan the new code when their bot can't be matched.
+    # scanned it. If that was the owner, the manager bot tells them to scan the new code and tap the button again.
     code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
-    before = (onboarding.get(t.id) or {}).get("telegram_user")
-    onboarding.save(t.id, telegram_code=code, telegram_code_by=None, telegram_user=None,
-                    **({"telegram_prev_user": before} if before else {}))
+    onboarding.save(t.id, telegram_code=code, telegram_code_by=None, telegram_user=None)
     return {"start": f"https://t.me/{manager()}?start=ob-{code}", "username": suggested_username(t)}
 
 
@@ -154,24 +150,17 @@ def on_manager_update(update: dict) -> Optional[str]:
         user, bot = created.get("user") or {}, created.get("bot") or {}
         if tenancy.by_telegram_username(bot.get("username")):
             return None  # a token change for a bot we already have; its token is fetched again only on request
+        if bot.get("id") and not db.claim_message(f"tg:newbot:{bot['id']}"):
+            return None  # Telegram tells us about a new bot twice: an update and a service message
         tid = _tenant_for_new_bot(user.get("id"))
         if not tid:
             logger.warning("A managed bot was created by someone who didn't scan an account's code")
-            if user.get("id") and bot.get("id"):
-                with db.connect() as conn:
-                    if conn.execute("SELECT 1 FROM telegram_unmatched_bots WHERE bot_id = ?", (bot["id"],)).fetchone():
-                        return None  # the same bot, told the other way (Telegram sends both a service message and an update)
-                    # their code was replaced before they tapped: the bot is kept for that business only
-                    was_for = onboarding.by_previous_telegram_user(user["id"])
-                    conn.execute("INSERT OR REPLACE INTO telegram_unmatched_bots (user_id, bot_id, username, at, tenant_id) VALUES (?,?,?,?,?)",
-                                 (user["id"], bot["id"], bot.get("username"), now_ist().isoformat(timespec="seconds"), was_for))
+            if user.get("id"):
                 try:
                     call(token, "sendMessage", {"chat_id": user["id"], "text":
-                         f"I couldn't tell which business @{bot.get('username')} is for. Scan the Telegram QR code on the setup screen "
-                         f"again and I'll connect it.\nयह बॉट किस बिज़नेस का है, पता नहीं चला। सेटअप स्क्रीन का QR कोड फिर से स्कैन कीजिए, "
-                         f"मैं इसे जोड़ दूँगा।" if was_for else
                          f"I couldn't tell which business @{bot.get('username')} is for. Scan the Telegram QR code on the setup screen, "
-                         f"then tap the button.\nयह बॉट किस बिज़नेस का है, पता नहीं चला। सेटअप स्क्रीन का QR कोड स्कैन करके बटन दबाइए।"})
+                         f"then tap the button again. You can delete @{bot.get('username')} in @BotFather.\n"
+                         f"यह बॉट किस बिज़नेस का है, पता नहीं चला। सेटअप स्क्रीन का QR कोड स्कैन करके बटन फिर से दबाइए।"})
                 except TelegramError:
                     pass
             return None
@@ -199,14 +188,6 @@ def on_manager_update(update: dict) -> Optional[str]:
         return None
     onboarding.forget_telegram_user(user)  # the code they scanned last decides which business their next bot is for
     onboarding.save(t.id, telegram_user=user, telegram_code_by=user)
-    with db.connect() as conn:  # a bot they made for this business before their code was matched: connect it, no second bot
-        made = conn.execute("SELECT bot_id, username FROM telegram_unmatched_bots WHERE user_id = ? AND tenant_id = ? AND at > ?",
-                            (user, t.id, (now_ist() - timedelta(days=1)).isoformat(timespec="seconds"))).fetchone()
-    if made and not tenancy.by_telegram_username(made[1]):
-        _connect(t.id, {"id": made[0], "username": made[1]}, chat)  # a failure here keeps the row, so a scan later tries again
-        with db.connect() as conn:
-            conn.execute("DELETE FROM telegram_unmatched_bots WHERE user_id = ?", (user,))
-        return t.id
     call(token, "sendMessage", {
         "chat_id": chat,
         "text": f"Namaste! Tap the button below to create the Telegram bot for {t.name}. It takes 10 seconds.\n"

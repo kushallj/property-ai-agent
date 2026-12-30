@@ -43,8 +43,8 @@ def scan(code, user):
     return telegram_bots.on_manager_update({"message": {"text": f"/start ob-{code}", "chat": {"id": user, "type": "private"}, "from": {"id": user}}})
 
 
-def made_bot(user, username):
-    return telegram_bots.on_manager_update({"managed_bot": {"user": {"id": user}, "bot": {"id": user + 1000, "username": username}}})
+def made_bot(user, username, bot_id=None):
+    return telegram_bots.on_manager_update({"managed_bot": {"user": {"id": user}, "bot": {"id": bot_id or user + 1000, "username": username}}})
 
 
 def test_the_code_scanned_last_decides_which_business_gets_the_bot(client, temp_db, manager):
@@ -159,14 +159,14 @@ def test_a_telegram_reply_that_may_have_gone_out_is_not_sent_twice(client, temp_
     assert not again["can_reply"] and "may already have reached them" in again["blocked"]
 
 
-def test_an_owner_whose_code_was_replaced_scans_again_and_their_bot_connects(client, temp_db, manager):
+def test_an_owner_whose_code_was_replaced_is_told_to_scan_again(client, temp_db, manager):
     body, _ = setup_shop(client)
     t = tenancy.get(body["tenant"])
     scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
     fresh = telegram_bots.links(t)["start"].split("ob-")[1]  # someone pressed the Telegram button again
-    assert made_bot(42, "balaji_bot") is None and "Scan the Telegram QR code" in manager.calls[-1][2]["text"]
-    assert scan(fresh, 42) == t.id  # the bot they already made is connected; no second bot
-    assert tenancy.get(t.id).telegram_bot_username == "balaji_bot" and "Done! @balaji_bot" in manager.calls[-1][2]["text"]
+    assert made_bot(42, "balaji_bot") is None and "tap the button again" in manager.calls[-1][2]["text"]
+    scan(fresh, 42)
+    assert made_bot(42, "balaji_bot_2", bot_id=2042) == t.id
 
 
 def test_an_unmatched_bot_and_a_second_bot_are_explained_to_the_person(client, temp_db, manager):
@@ -228,17 +228,17 @@ def test_test_chats_are_left_out_of_today(client, temp_db):
     assert not any(w["title"] == "Visit requests to approve" for w in waiting)
 
 
-def test_a_kept_bot_only_connects_to_the_business_it_was_made_for(client, temp_db, manager):
-    a, _ = setup_shop(client)
-    b, _ = setup_shop(client, text="Kanak Jewellers\nKarol Bagh, Delhi\nCall 9811099999")
-    ta, tb = tenancy.get(a["tenant"]), tenancy.get(b["tenant"])
-    scan(telegram_bots.links(ta)["start"].split("ob-")[1], 42)
-    telegram_bots.links(ta)  # A's code replaced before 42 tapped
-    made_bot(42, "balaji_bot")
-    made_bot(42, "balaji_bot")  # the same bot, told twice
+def test_one_new_bot_told_twice_is_handled_once(client, temp_db, manager):
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    assert made_bot(42, "balaji_bot") == t.id
+    service_message = {"message": {"from": {"id": 42}, "chat": {"id": 42, "type": "private"},
+                                   "managed_bot_created": {"bot": {"id": 1042, "username": "balaji_bot"}}}}
+    assert telegram_bots.on_manager_update(service_message) is None
+    assert sum(1 for c in manager.calls if c[1] == "getManagedBotToken") == 1
+    assert made_bot(5, "stray") is None and made_bot(5, "stray") is None
     assert sum(1 for c in manager.calls if "couldn't tell" in str(c[2].get("text"))) == 1
-    assert scan(telegram_bots.links(tb)["start"].split("ob-")[1], 42) is None  # B's code: the kept bot isn't B's
-    assert not tenancy.get(tb.id).telegram_bot_token and manager.calls[-1][2]["reply_markup"]["keyboard"]
 
 
 def test_test_chat_visits_are_not_counted_as_booked(client, temp_db):
@@ -247,3 +247,12 @@ def test_test_chat_visits_are_not_counted_as_booked(client, temp_db):
         conn.execute("INSERT INTO appointments (thread_id, tenant_id, status, created_at) VALUES (?,?,?,?)",
                      (f"{t.id}:dash-x", t.id, "confirmed", office.now_ist().isoformat()))
     assert next(d for d in office.view(t)["desks"] if d["key"] == "visits")["today"] == 0
+
+
+def test_the_morning_briefing_leaves_out_test_chats(client, temp_db):
+    from src import routines
+    t, _ = tenancy.create("Singh Properties", business_type="real_estate")
+    db.add_approval("JK90", f"{t.id}:dash-abc", "Site visit", t.id)
+    assert routines._briefing_check(office.now_ist(), tenancy.get(t.id)) == []
+    db.add_approval("LM12", f"{t.id}:wa-919800004521", "Site visit", t.id)
+    assert len(routines._briefing_check(office.now_ist(), tenancy.get(t.id))[0]["pending"]) == 1
