@@ -87,7 +87,8 @@ def test_typing_a_meta_number_in_platform_takes_it_off_kapso(client, temp_db, mo
 @pytest.mark.parametrize("payload, missed", [
     ({}, True), ({"status": "no-answer"}, True), ({"CallStatus": "in-progress", "DialCallStatus": "no-answer"}, True),
     ({"CallStatus": "completed"}, False), ({"DIALSTATUS": "ANSWER"}, False), ({"status": "ringing"}, False),
-    ({"event": "call.missed"}, True), ({"status": "BUSY"}, True)])
+    ({"event": "call.missed"}, True), ({"status": "BUSY"}, True), ({"event": "incoming_call"}, True), ({"status": "hangup"}, True),
+    ({"DialCallStatus": "completed", "Status": "busy"}, False)])
 def test_missed_or_answered_is_read_from_the_dialled_leg(payload, missed):
     assert missed_calls.was_missed(payload) is missed
 
@@ -154,3 +155,38 @@ def test_a_telegram_reply_that_may_have_gone_out_is_not_sent_twice(client, temp_
     assert inbox.reply(t, chat["thread_id"], chat["last_id"], "Coming today")["outcome"] == "check"
     again = inbox.conversations(t)[0]
     assert not again["can_reply"] and "may already have reached them" in again["blocked"]
+
+
+def test_showing_the_qr_again_doesnt_strand_an_owner_who_already_scanned(client, temp_db, manager):
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    telegram_bots.links(t)  # someone pressed the Telegram button again
+    assert made_bot(42, "balaji_bot") == t.id
+
+
+def test_an_unmatched_bot_and_a_second_bot_are_explained_to_the_person(client, temp_db, manager):
+    assert made_bot(5, "stray_bot") is None and "couldn't tell which business" in manager.calls[-1][2]["text"]
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    made_bot(42, "balaji_bot")
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    assert "already has its Telegram bot: @balaji_bot" in manager.calls[-1][2]["text"]
+
+
+def test_a_token_alone_doesnt_move_a_kapso_number_to_meta(client, temp_db, monkeypatch):
+    monkeypatch.setenv("KAPSO_API_KEY", "kapso-key")
+    body, _ = setup_shop(client)
+    tenancy.update(body["tenant"], whatsapp_phone_number_id="123456789", whatsapp_provider="kapso")
+    client.post(f"/platform/tenants/{body['tenant']}", headers=PLATFORM, json={"whatsapp_token": ""})
+    assert tenancy.get(body["tenant"]).via_kapso
+
+
+def test_telegram_webhooks_refuse_a_body_that_isnt_an_update(client, temp_db, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "tg-secret")
+    monkeypatch.setenv("TELEGRAM_MANAGER_BOT_TOKEN", "999:manager")
+    t, _ = tenancy.create("Kanak Jewellers", business_type="jewellery")
+    tenancy.update(t.id, telegram_bot_token="55:bot")
+    assert tg(client, "/telegram/manager", [], telegram_bots.manager_secret()).status_code == 400
+    assert tg(client, f"/telegram/bot/{t.id}", [], telegram_bots._secret(t.id)).status_code == 400

@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS bank_credits (
 );
 CREATE TABLE IF NOT EXISTS onboarding (
     tenant_id TEXT PRIMARY KEY, profile TEXT, steps TEXT, started_at TEXT, live_at TEXT, language TEXT,
-    kapso_customer_id TEXT, setup_link_id TEXT, setup_link_url TEXT, telegram_code TEXT, telegram_user INTEGER
+    kapso_customer_id TEXT, setup_link_id TEXT, setup_link_url TEXT, telegram_code TEXT, telegram_user INTEGER,
+    telegram_code_by INTEGER  -- who scanned the current Telegram code; nobody else can use it
 );
 CREATE TABLE IF NOT EXISTS missed_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, phone TEXT, day TEXT, outcome TEXT, at TEXT,

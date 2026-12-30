@@ -404,7 +404,7 @@ def _welcome(tenant_id: str, seconds: int) -> None:
 
 
 def save(tenant_id: str, **fields) -> None:
-    allowed = {"kapso_customer_id", "setup_link_id", "setup_link_url", "telegram_code", "telegram_user", "language"}
+    allowed = {"kapso_customer_id", "setup_link_id", "setup_link_url", "telegram_code", "telegram_code_by", "telegram_user", "language"}
     changes = {k: v for k, v in fields.items() if k in allowed}
     if changes:
         with db.connect() as conn:

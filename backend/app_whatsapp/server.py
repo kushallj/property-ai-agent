@@ -298,7 +298,11 @@ def handle_decision(t: Tenant, code: str, approve: bool, reason: str = "") -> di
         db.decide_approval(code, "approved" if approve else "declined")
         result = resume(graph(), thread_id, approve, reason, tenant=t.id)
         if result.pending:  # agent immediately proposed another booking
-            request_approval(t, thread_id)
+            if inbox.is_test(thread_id):
+                with notify.owner_alerts_off():
+                    request_approval(t, thread_id)
+            else:
+                request_approval(t, thread_id)
     local = thread_id.split(":", 1)[-1]
     told = False
     if result.reply and local.startswith("wa-"):
@@ -885,8 +889,8 @@ def platform_tenant(tenant_id: str):
 def platform_update_tenant(tenant_id: str, body: TenantUpdate):
     try:
         fields = body.model_dump(exclude_none=True)
-        if "whatsapp_phone_number_id" in fields or "whatsapp_token" in fields:
-            # A number or token typed here is Meta's own; an empty number id disconnects WhatsApp so a Kapso link can be used again
+        if "whatsapp_phone_number_id" in fields:
+            # A number typed here is Meta's own; an empty number id disconnects WhatsApp so a Kapso link can be used again
             fields["whatsapp_provider"] = "meta"
         return tenancy.summary(tenancy.update(tenant_id, **fields))
     except KeyError:

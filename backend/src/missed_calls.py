@@ -33,6 +33,7 @@ PHONE_FIELDS = ("caller", "from", "From", "CallFrom", "caller_number", "callerNu
                 "msisdn", "phone", "mobile", "caller_id", "CallerId", "source_number", "cli")
 # The dialled leg's status says more than the whole call's: "CallStatus=completed, DialCallStatus=no-answer" was missed
 STATUS_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status", "status", "Status", "call_status", "CallStatus", "callStatus", "event")
+ANSWERED = re.compile(r"(?i)^(answered|answer|completed|connected|in[\s_-]?progress|success|ringing|initiated|queued)$")
 MISSED = re.compile(r"(?i)no[\s_-]?answer|not[\s_-]?answered|unanswered|missed|busy|failed|cancel+ed|rejected|declined|abandon")
 
 
@@ -62,10 +63,12 @@ def caller_from(payload: dict) -> Optional[str]:
 
 
 def was_missed(payload: dict) -> bool:
-    """A missed-call number sends no status at all, so no status means missed. Any other status (answered, ringing,
-    in-progress) means the call isn't a missed one, so the caller isn't sent "sorry we missed you" by mistake."""
-    statuses = [str(payload[f]) for f in STATUS_FIELDS if payload.get(f)]
-    return not statuses or any(MISSED.search(s) for s in statuses)
+    """Read the most specific status present (the dialled leg first). A missed-call number sends no status at all, and a
+    status this doesn't know counts as missed, as before. Only a status that says answered or still going isn't missed."""
+    status = next((str(payload[f]) for f in STATUS_FIELDS if payload.get(f)), "")
+    if not status or MISSED.search(status):
+        return True
+    return not ANSWERED.search(status)
 
 
 def _in_window(tenant_id: str, phone: str, now: datetime) -> bool:

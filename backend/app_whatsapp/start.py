@@ -291,6 +291,8 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
             update = await request.json()
         except ValueError:
             raise HTTPException(400, "Not JSON")
+        if not isinstance(update, dict):
+            raise HTTPException(400, "Not a Telegram update")
 
         def work():
             try:
@@ -311,6 +313,8 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
             update = await request.json()
         except ValueError:
             raise HTTPException(400, "Not JSON")
+        if not isinstance(update, dict):
+            raise HTTPException(400, "Not a Telegram update")
         uid = update.get("update_id")
         if uid is not None and not db.claim_message(f"tg:{tid}:{uid}"):
             return {"ok": True}

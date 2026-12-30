@@ -136,7 +136,7 @@ def finish(tenant_id: str, phone_number_id: str, display_number: Optional[str] =
     if current.whatsapp_phone_number_id == phone_number_id and current.via_kapso:
         return current  # a reload of the return page, or Kapso's webhook after the redirect
     if current.whatsapp_ready():
-        raise KapsoError("This business already has a WhatsApp number connected. To use this one instead, clear the old number in /platform first.", 409)
+        raise KapsoError("This business already has a WhatsApp number connected. To use this one instead, ask the person who set up your account to remove the old number first.", 409)
     customer = (onboarding.get(tenant_id) or {}).get("kapso_customer_id")
     try:
         number = _call("GET", f"/whatsapp/phone_numbers/{phone_number_id}").get("data") or {}

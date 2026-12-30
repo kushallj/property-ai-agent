@@ -96,9 +96,10 @@ def links(t: tenancy.Tenant) -> dict:
     """The two ways for the owner to make their bot. Both need only their phone."""
     if not enabled():
         raise TelegramError("Telegram isn't set up on this server. Add TELEGRAM_MANAGER_BOT_TOKEN and TELEGRAM_MANAGER_BOT_USERNAME.", 503)
-    # A fresh code each time, and nobody has scanned it yet: a code that was seen or scanned earlier stops working
+    # A fresh code each time: one that was seen or scanned earlier stops working. Whoever scanned before can still tap
+    # the button they were sent, until someone else scans the new code.
     code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
-    onboarding.save(t.id, telegram_code=code, telegram_user=None)
+    onboarding.save(t.id, telegram_code=code, telegram_code_by=None)
     return {"start": f"https://t.me/{manager()}?start=ob-{code}", "username": suggested_username(t)}
 
 
@@ -151,6 +152,13 @@ def on_manager_update(update: dict) -> Optional[str]:
         tid = _tenant_for_new_bot(user.get("id"))
         if not tid:
             logger.warning("A managed bot was created by someone who didn't scan an account's code")
+            if user.get("id"):
+                try:
+                    call(token, "sendMessage", {"chat_id": user["id"], "text":
+                         f"I couldn't tell which business @{bot.get('username')} is for. Scan the Telegram QR code on the setup screen "
+                         f"again, then tap the button.\nयह बॉट किस बिज़नेस का है, पता नहीं चला। सेटअप स्क्रीन का QR कोड फिर से स्कैन कीजिए।"})
+                except TelegramError:
+                    pass
             return None
         _connect(tid, bot, user.get("id"))
         return tid
@@ -165,13 +173,17 @@ def on_manager_update(update: dict) -> Optional[str]:
         call(token, "sendMessage", {"chat_id": chat, "text": "Please scan the QR code on the setup screen to make your business bot."})
         return None
     user = (msg.get("from") or {}).get("id")
-    scanned_by = (onboarding.get(t.id) or {}).get("telegram_user")
-    if t.telegram_bot_token or not user or (scanned_by and scanned_by != user):
+    if t.telegram_bot_token:
+        call(token, "sendMessage", {"chat_id": chat, "text": f"{t.name} already has its Telegram bot: @{t.telegram_bot_username}.\n"
+                                                              f"{t.name} का Telegram बॉट पहले से है: @{t.telegram_bot_username}"})
+        return None
+    scanned_by = (onboarding.get(t.id) or {}).get("telegram_code_by")
+    if not user or (scanned_by and scanned_by != user):
         call(token, "sendMessage", {"chat_id": chat, "text": "This code was already used. Press the Telegram button on the setup screen again "
                                                               "for a new one.\nयह कोड इस्तेमाल हो चुका है। सेटअप स्क्रीन पर नया कोड लीजिए।"})
         return None
     onboarding.forget_telegram_user(user)  # the code they scanned last decides which business their next bot is for
-    onboarding.save(t.id, telegram_user=user)
+    onboarding.save(t.id, telegram_user=user, telegram_code_by=user)
     call(token, "sendMessage", {
         "chat_id": chat,
         "text": f"Namaste! Tap the button below to create the Telegram bot for {t.name}. It takes 10 seconds.\n"
