@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS webhook_events (id TEXT PRIMARY KEY, at TEXT);
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
+    "answers": {"kind": "TEXT"},  # 'profile': hours, address, payment, links from setup; not cleared by catalogue changes
     "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT", "telegram_bot_token": "TEXT",
                 "telegram_bot_username": "TEXT"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'",

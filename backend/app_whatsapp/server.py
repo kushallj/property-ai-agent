@@ -39,7 +39,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import backup, business, campaigns, inbox, lead_fit, services, tenancy, trace, triage
+from src import backup, business, campaigns, inbox, lead_fit, services, telegram_bots, tenancy, trace, triage
 from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
 from app_whatsapp.desk import desk_routes
 from app_whatsapp.start import start_routes
@@ -176,6 +176,7 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     if answer:
         if reply_to:
             send_whatsapp(reply_to, answer, t)
+        trace.save(t.id, thread_id, "saved_answer", [{"step": "reply", "outcome": "saved_answer", "why": "An approved answer matched"}], 0, "none")
         return {"reply": answer, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": False, "cached": True}
     result = _customer_turn(t, thread_id, text, lead, reply_to, message_id)
@@ -230,7 +231,8 @@ def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
     if t.uses_services:
         db.add_usage(t.id, "ai_turns")
         started = time.monotonic()
-        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8),
+        # One customer id per conversation: two Telegram or website customers with the same first name must never share a chat
+        r = services.turn("customer", t.id, lead.get("phone") or thread_id.split(":", 1)[-1], text, message_id or secrets.token_hex(8),
                           trade=t.business_type)
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
@@ -288,10 +290,12 @@ def handle_decision(t: Tenant, code: str, approve: bool, reason: str = "") -> di
         if result.pending:  # agent immediately proposed another booking
             request_approval(t, thread_id)
     local = thread_id.split(":", 1)[-1]
-    customer = local[3:] if local.startswith("wa-") else None
-    if result.reply and customer:
-        send_whatsapp(customer, result.reply, t)
-    return {"thread_id": thread_id, "reply": result.reply}
+    told = False
+    if result.reply and local.startswith("wa-"):
+        told = send_whatsapp(local[3:], result.reply, t)
+    elif result.reply and local.startswith("tg-"):
+        told = telegram_bots.send(t, local[3:], result.reply)
+    return {"thread_id": thread_id, "reply": result.reply, "customer_told": told}
 
 
 # ---------- WhatsApp webhook ----------
@@ -387,7 +391,8 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
                 return
             approve = m.group(1).lower() in ("yes", "haan")
             out = handle_decision(t, m.group(2), approve, m.group(3).strip())
-            send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. Customer told: {out['reply'][:300]}", t)
+            said = f"Customer told: {out['reply'][:300]}" if out["customer_told"] else f"Please tell the customer yourself: {out['reply'][:300]}"
+            send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. {said}", t)
             return
         phone = _digits(sender)
         thread_id, lead = _thread(t, f"wa-{phone}"), {"phone": "+" + phone, "source": "WhatsApp"}

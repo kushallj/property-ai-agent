@@ -7,8 +7,8 @@ Telegram's managed bots (Bot API, "Managed Bots") let our own bot, the manager, 
      token with getManagedBotToken, store it on the account, and point the bot's webhook at /telegram/bot/<account>.
 From then on customers who message that bot are answered by the business's agent, exactly like WhatsApp.
 
-The t.me/newbot/<manager>/<username>?name=<name> link does the same without the first step; it is matched to the
-account by the suggested username.
+A new bot is connected only to the account whose one-time code its creator sent in step 1, so nobody else can attach
+a bot of their own to a business in setup.
 
 Settings: TELEGRAM_MANAGER_BOT_TOKEN, TELEGRAM_MANAGER_BOT_USERNAME (the manager must have bot management switched on
 in @BotFather), TELEGRAM_WEBHOOK_SECRET, PUBLIC_URL. Errors never include request URLs, because Telegram puts tokens in them.
@@ -22,7 +22,6 @@ import os
 import re
 import secrets
 from typing import Any, Callable, Optional
-from urllib.parse import quote
 
 import httpx
 
@@ -102,10 +101,7 @@ def links(t: tenancy.Tenant) -> dict:
     if not code:
         code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
         onboarding.save(t.id, telegram_code=code)
-    username = suggested_username(t)
-    return {"start": f"https://t.me/{manager()}?start=ob-{code}",
-            "direct": f"https://t.me/newbot/{manager()}/{username}?name={quote(t.name[:64])}",
-            "username": username}
+    return {"start": f"https://t.me/{manager()}?start=ob-{code}", "username": suggested_username(t)}
 
 
 def setup_manager_webhook() -> dict:
@@ -135,15 +131,11 @@ def _connect(tenant_id: str, bot: dict, owner_chat: Optional[int]) -> tenancy.Te
     return t
 
 
-def _tenant_for_new_bot(user_id: Optional[int], bot: dict) -> Optional[str]:
+def _tenant_for_new_bot(user_id: Optional[int]) -> Optional[str]:
+    """Only the person who scanned an account's code can give it a bot, and only while it has none."""
     tid = onboarding.by_telegram_user(user_id) if user_id else None
-    if tid:
-        return tid
-    username = (bot.get("username") or "").lower()
-    for t in tenancy.list_all():
-        if not t.telegram_bot_token and onboarding.get(t.id) and suggested_username(t).lower() == username:
-            return t.id
-    return None
+    t = tenancy.get(tid) if tid else None
+    return tid if t and not t.telegram_bot_token else None
 
 
 def on_manager_update(update: dict) -> Optional[str]:
@@ -157,9 +149,9 @@ def on_manager_update(update: dict) -> Optional[str]:
         user, bot = created.get("user") or {}, created.get("bot") or {}
         if tenancy.by_telegram_username(bot.get("username")):
             return None  # a token change for a bot we already have; its token is fetched again only on request
-        tid = _tenant_for_new_bot(user.get("id"), bot)
+        tid = _tenant_for_new_bot(user.get("id"))
         if not tid:
-            logger.warning("A managed bot was created that matches no account in setup")
+            logger.warning("A managed bot was created by someone who didn't scan an account's code")
             return None
         _connect(tid, bot, user.get("id"))
         return tid
@@ -183,6 +175,17 @@ def on_manager_update(update: dict) -> Optional[str]:
                                                                 "suggested_username": suggested_username(t)}}]],
                          "resize_keyboard": True, "one_time_keyboard": True}})
     return None
+
+
+def send(t: tenancy.Tenant, chat_id: int | str, text: str) -> bool:
+    """A message from the business's own bot, for example the answer to a visit request the owner just approved."""
+    if not t.telegram_bot_token:
+        return False
+    try:
+        call(t.telegram_bot_token, "sendMessage", {"chat_id": chat_id, "text": text[:4096]})
+        return True
+    except TelegramError:
+        return False
 
 
 def on_customer_update(t: tenancy.Tenant, update: dict, answer: Callable[[str, str, dict], str]) -> Optional[str]:

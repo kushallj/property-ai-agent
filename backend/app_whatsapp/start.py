@@ -10,13 +10,13 @@ from __future__ import annotations
 import html
 import json
 import logging
-import sqlite3
 from pathlib import Path
 from typing import Callable, Literal, Optional
 from urllib.parse import parse_qsl
 
 import segno
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,7 @@ from src import kapso, missed_calls, office, onboarding, services, telegram_bots
 from src.tenancy import Tenant
 from src.util import db
 from src.util.india import now_ist
+from src.util.notify import send_whatsapp
 
 logger = logging.getLogger("start")
 HERE = Path(__file__).parent
@@ -107,7 +108,7 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
                                                trade=body.trade, language=body.language, sample_listings=body.sample_listings)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        csv_text = onboarding.items_csv(profile, t.retail)
+        csv_text = onboarding.items_csv(record["profile"], t.retail)
         if csv_text and t.uses_services:
             from app_whatsapp.owner import save_sheet
             try:
@@ -213,8 +214,7 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
         return FileResponse(HERE / "office.html", media_type="text/html")
 
     @router.get("/start/whatsapp-done", include_in_schema=False)
-    def whatsapp_done(tenant: str = "", sig: str = "", phone_number_id: str = "", business_account_id: str = "",
-                      display_phone_number: str = "", error_code: str = ""):
+    def whatsapp_done(tenant: str = "", sig: str = "", phone_number_id: str = "", display_phone_number: str = "", error_code: str = ""):
         """Kapso sends the owner's phone here after the setup link. Only links made by this server are accepted."""
         try:
             good = kapso.signed(tenant, sig)
@@ -228,34 +228,24 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
                    "facebook_auth_failed": "Facebook login didn't finish."}.get(error_code, "WhatsApp setup didn't finish.")
             return _done_page("Not connected yet", f"<p>{html.escape(why)}</p><p>Please try the QR code again. QR कोड फिर से स्कैन कीजिए।</p>", False)
         try:
-            t = kapso.finish(tenant, phone_number_id, business_account_id or None, display_phone_number or None)
-        except (kapso.KapsoError, ValueError) as exc:
-            return _done_page("Not connected yet", f"<p>{html.escape(getattr(exc, 'detail', str(exc)))}</p>", False)
+            t = kapso.finish(tenant, phone_number_id, display_phone_number or None)
+        except kapso.KapsoError as exc:
+            return _done_page("Not connected yet", f"<p>{html.escape(exc.detail)}</p>", False)
         number = html.escape(display_phone_number or "Your number")
         return _done_page("WhatsApp connected", f"<p>{number} is now connected to {html.escape(t.name)}.</p>"
                           f"<p>WhatsApp जुड़ गया। आप यह पेज बंद कर सकते हैं।</p>", True)
 
     # ---------- Kapso webhook ----------
-    @router.post("/webhook/kapso", include_in_schema=False)
-    async def kapso_webhook(request: Request, background: BackgroundTasks):
-        body = await request.body()
-        if not kapso.verify(body, request.headers.get("X-Webhook-Signature", "")):
-            raise HTTPException(401, "Bad signature")
-        once = request.headers.get("X-Idempotency-Key")
-        if once:
-            try:
-                with db.connect() as conn:
-                    conn.execute("INSERT INTO webhook_events VALUES (?, ?)", (f"kapso:{once}"[:200], now_ist().isoformat(timespec="seconds")))
-            except sqlite3.IntegrityError:
-                return {"status": "repeat"}
-        payload = json.loads(body or b"{}")
-        event = request.headers.get("X-Webhook-Event") or payload.get("event") or payload.get("type") or ""
+    def kapso_event(event: str, payload: dict, background: BackgroundTasks) -> None:
+        """Runs in a worker thread: it may call Kapso or WhatsApp, which must not hold up other requests."""
         if event == "whatsapp.phone_number.created":
             tid = onboarding.by_kapso_customer((payload.get("customer") or {}).get("id"))
-            t = tenancy.get(tid) if tid else None
-            if t and not t.whatsapp_phone_number_id and payload.get("phone_number_id"):
-                kapso.finish(t.id, str(payload["phone_number_id"]))
-            return {"status": "ok"}
+            if tid and payload.get("phone_number_id"):
+                try:
+                    kapso.finish(tid, str(payload["phone_number_id"]))
+                except kapso.KapsoError as exc:  # e.g. already connected another way; nothing to retry
+                    logger.warning("Kapso number for %s not connected: %s", tid, exc.detail)
+            return
         for m in kapso.messages(event, payload):
             t = tenancy.by_phone_number_id(m["phone_number_id"])
             if not t or not t.via_kapso or t.status != "active":
@@ -264,10 +254,29 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
             if m["id"] and not db.claim_message(m["id"]):
                 continue
             if m["text"] is None:
-                from src.util.notify import send_whatsapp
-                send_whatsapp(m["from"], "Sorry, I can read text messages only for now. Please type your question.", t)
+                background.add_task(send_whatsapp, m["from"], "Sorry, I can read text messages only for now. Please type your question.", t)
                 continue
             background.add_task(route_inbound, t.id, m["from"], m["text"], m["name"], m["id"])
+
+    @router.post("/webhook/kapso", include_in_schema=False)
+    async def kapso_webhook(request: Request, background: BackgroundTasks):
+        body = await request.body()
+        if not kapso.verify(body, request.headers.get("X-Webhook-Signature", "")):
+            raise HTTPException(401, "Bad signature")
+        once = f"kapso:{request.headers.get('X-Idempotency-Key')}"[:200] if request.headers.get("X-Idempotency-Key") else None
+        if once:
+            with db.connect() as conn:
+                if conn.execute("SELECT 1 FROM webhook_events WHERE id = ?", (once,)).fetchone():
+                    return {"status": "repeat"}
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            raise HTTPException(400, "Not JSON")
+        event = request.headers.get("X-Webhook-Event") or payload.get("event") or payload.get("type") or ""
+        await run_in_threadpool(kapso_event, event, payload, background)
+        if once:  # recorded only once handled, so a delivery that failed is tried again by Kapso
+            with db.connect() as conn:
+                conn.execute("INSERT OR IGNORE INTO webhook_events VALUES (?, ?)", (once, now_ist().isoformat(timespec="seconds")))
         return {"status": "ok"}
 
     # ---------- Telegram webhooks ----------
@@ -323,12 +332,15 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
         if request.method == "POST":
             kind = request.headers.get("content-type", "")
             if "json" in kind:
-                data = await request.json()
+                try:
+                    data = await request.json()
+                except ValueError:
+                    raise HTTPException(400, "The body isn't valid JSON")
                 payload.update(data if isinstance(data, dict) else {})
             else:  # form posts (Exotel and most phone systems) are url-encoded
                 payload.update(dict(parse_qsl((await request.body()).decode("utf-8", "replace")[:5000])))
         payload.pop("token", None)
-        return missed_calls.handle(t, payload)
+        return await run_in_threadpool(missed_calls.handle, t, payload)  # it sends WhatsApp messages; keep the server free meanwhile
 
     # ---------- business owner ----------
     @owner.get("/office/data")

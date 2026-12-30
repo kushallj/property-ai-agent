@@ -94,11 +94,14 @@ def conversations(t: Tenant, now: Optional[datetime] = None) -> list[dict]:
         last = msgs[-1]
         phone = campaigns.normalize_phone(last["phone"] or "") or ""
         on_whatsapp = thread_id.split(":", 1)[-1].startswith("wa-")
+        on_telegram = thread_id.split(":", 1)[-1].startswith("tg-")  # answered through the business's own bot, at any time
         lead = next((m for m in msgs if m["urgent"]), last)
         left = timedelta(0)
         if on_whatsapp:
             left = WINDOW - (now - datetime.fromisoformat(windows.get(phone) or last["received_at"]))
-        blocked = ("They wrote on your website or Instagram. Answer there, or call them." if not on_whatsapp else
+        blocked = ("" if on_telegram and t.telegram_bot_token else
+                   "They wrote to your Telegram bot, which isn't connected any more." if on_telegram else
+                   "They wrote on your website or Instagram. Answer there, or call them." if not on_whatsapp else
                    "They asked you to stop messaging them. Call only if you have another reason to." if phone in stopped else
                    "WhatsApp's 24-hour reply window has closed. Call them, or wait for them to write again." if left <= timedelta(0) else
                    "A reply may already have reached them. Check WhatsApp, then mark this as dealt with." if thread_id in doubt else "")
@@ -147,7 +150,12 @@ def reply(t: Tenant, thread_id: str, last_id: int, text: str, now: Optional[date
         rid = conn.execute("INSERT INTO inbox_replies (tenant_id, thread_id, last_id, suggested, how, outcome, created_at) VALUES (?,?,?,?,?,'sending',?)",
                            (t.id, thread_id, last_id, int(bool(offered)), how, _iso(now))).lastrowid
     try:
-        status, detail = send(chat["phone"], text, t)
+        local = thread_id.split(":", 1)[-1]
+        if local.startswith("tg-") and send is deliver_whatsapp:
+            from src import telegram_bots
+            status, detail = ("sent", "") if telegram_bots.send(t, local[3:], text) else ("failed", "Telegram refused the reply. Nothing was sent.")
+        else:
+            status, detail = send(chat["phone"], text, t)
     except Exception:  # the request may have gone out before it broke
         status, detail = "unknown", ""
     outcome = {"sent": "sent", "unknown": "check"}.get(status, "failed")

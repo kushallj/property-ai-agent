@@ -108,7 +108,10 @@ def _waiting(t: Tenant, now: datetime, unread: list) -> list[dict]:
     source("Payments", "payments", lambda: _payments(t, now))
     source("Saved replies", "answers", lambda: [("soon", *_two(
         _scalar("SELECT count(*), NULL FROM answers WHERE tenant=? AND approved=0 AND seen>=3", t.id),
-        "Repeated questions with an answer to approve", "Approve once, and the assistant answers the same way every time."))])
+        "Repeated questions with an answer to approve", "Approve once, and the assistant answers the same way every time.")),
+        ("soon", *_two(_scalar("SELECT count(*), NULL FROM answers WHERE tenant=? AND approved=1 AND updated<=?", t.id,
+                               int(now.timestamp()) - 30 * 86400),
+                       "Saved answers to check again", "They're 30 days old, so the assistant stopped using them. Approve them again if they still hold."))])
     if t.uses_services:
         source("Tasks", "", lambda: _tasks(t))
     out.sort(key=lambda w: (LEVELS.index(w["level"]), w["since"] or "~"))

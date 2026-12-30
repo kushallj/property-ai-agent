@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime
 from typing import Callable, Optional
 
-from src import missed_calls, onboarding, payments
+from src import business, missed_calls, onboarding, payments, services
 from src.tenancy import Tenant
 from src.util import db
 from src.util.india import now_ist
@@ -43,7 +44,8 @@ def view(t: Tenant, now: Optional[datetime] = None) -> dict:
             unread.append(name)
             return None
 
-    replies = read("Replies", lambda: _one("SELECT count(*) FROM turn_traces WHERE tenant_id=? AND substr(created_at,1,10)=?", t.id, day))
+    replies = read("Replies", lambda: _one("SELECT count(*) FROM turn_traces WHERE tenant_id=? AND substr(created_at,1,10)=? "
+                                           "AND thread_id NOT LIKE '%:dash-%'", t.id, day))
     waiting = read("Messages", lambda: _one("SELECT count(*) FROM inbox WHERE tenant_id=? AND state='open'", t.id)) or 0
     leads = read("Leads", lambda: _one("SELECT count(*) FROM leads WHERE tenant_id=? AND substr(created_at,1,10)=?", t.id, day))
     hot = read("Hot leads", lambda: _one("SELECT count(*) FROM leads WHERE tenant_id=? AND band='Hot' AND substr(updated_at,1,10)=?", t.id, day)) or 0
@@ -56,7 +58,8 @@ def view(t: Tenant, now: Optional[datetime] = None) -> dict:
     running = read("Campaigns", lambda: _one("SELECT count(*) FROM campaigns WHERE tenant_id=? AND status='running'", t.id)) or 0
     due = read("Payments", lambda: len([c for c in payments.customers(t.id, now.date()) if c["act"]]))
     materials = read("Rates", lambda: _one("SELECT count(*) FROM materials WHERE tenant=?", t.id))
-    answers = read("Saved replies", lambda: _one("SELECT count(*) FROM answers WHERE tenant=? AND approved=1", t.id))
+    answers = read("Saved replies", lambda: _one("SELECT count(*) FROM answers WHERE tenant=? AND approved=1 AND updated>?",
+                                                 t.id, int(time.time()) - business.APPROVAL_DAYS * 86400))
 
     no_wa = "" if t.whatsapp_ready() or t.telegram_bot_token else "Waiting for WhatsApp or Telegram to be connected"
     desks = []
@@ -70,7 +73,9 @@ def view(t: Tenant, now: Optional[datetime] = None) -> dict:
         elif k == "visits":
             desks.append(_desk(a, visits, f"{visits or 0} visits booked today", f"आज {visits or 0} विज़िट बुक", approvals))
         elif k == "missed_calls":
-            desks.append(_desk(a, calls, f"{calls or 0} of {missed_total} missed callers messaged", f"{missed_total} मिस्ड कॉल में से {calls or 0} को मैसेज"))
+            callbacks = max(0, missed_total - (calls or 0))  # callers nobody could message: the owner calls them back
+            desks.append(_desk(a, calls, f"{calls or 0} of {missed_total} missed callers messaged", f"{missed_total} मिस्ड कॉल में से {calls or 0} को मैसेज",
+                               callbacks))
         elif k == "campaigns":
             desks.append(_desk(a, sent, f"{sent or 0} sent today, {running} campaign{'s' if running != 1 else ''} running",
                                f"आज {sent or 0} भेजे, {running} कैंपेन चालू"))
@@ -78,16 +83,16 @@ def view(t: Tenant, now: Optional[datetime] = None) -> dict:
             desks.append(_desk(a, due, f"{due or 0} payment reminders to send", f"{due or 0} पेमेंट रिमाइंडर भेजने हैं", due or 0))
         elif k == "quotes":
             desks.append(_desk(a, materials, f"{materials or 0} rates published", f"{materials or 0} रेट तैयार"))
-        elif k in ("catalogue", "kyc"):
-            on = "" if t.uses_services else "Switch on the catalogue service to use this desk"
-            desks.append(_desk(a, replies if k == "catalogue" else None, "Ready for customers", "ग्राहकों के लिए तैयार", off=on or no_wa))
+        elif k in ("catalogue", "kyc"):  # their answers are counted at reception; this desk only says whether it can work
+            on = "" if services.enabled() else "Waiting for the catalogue service to be switched on"
+            desks.append(_desk(a, None, "Ready for customers", "ग्राहकों के लिए तैयार", off=on or no_wa))
         elif k == "manager":
             desks.append(_desk(a, None, "Your brief arrives at 8:30 AM", "आपकी रिपोर्ट सुबह 8:30 बजे"))
     minutes = ((replies or 0) * MINUTES["reply"] + (calls or 0) * MINUTES["missed"] + (leads or 0) * MINUTES["lead"]
                + (visits or 0) * MINUTES["visit"])
     return {"business": t.name, "trade": t.business_type, "assistant": t.assistant_name, "date": now.strftime("%a %d %b"),
             "desks": desks, "feed": feed(t), "minutes_saved": minutes, "minutes_per": MINUTES,
-            "needs_you": waiting + approvals + (due or 0), "unread": sorted(set(unread)),
+            "needs_you": waiting + approvals + (due or 0) + max(0, missed_total - (calls or 0)), "unread": sorted(set(unread)),
             "channels": {"whatsapp": t.whatsapp_ready(), "telegram": bool(t.telegram_bot_token),
                          "telegram_bot": t.telegram_bot_username}}
 
@@ -97,7 +102,8 @@ def feed(t: Tenant, limit: int = 14) -> list[dict]:
     out = []
     try:
         with db.connect() as conn:
-            for r in conn.execute("SELECT thread_id, steps, created_at FROM turn_traces WHERE tenant_id=? ORDER BY id DESC LIMIT ?", (t.id, limit)):
+            for r in conn.execute("SELECT thread_id, steps, created_at FROM turn_traces WHERE tenant_id=? AND thread_id NOT LIKE '%:dash-%' "
+                                  "ORDER BY id DESC LIMIT ?", (t.id, limit)):
                 steps = json.loads(r["steps"] or "[]")
                 outcome = (steps[-1] if steps else {}).get("outcome", "")
                 handed = outcome in ("handed_over", "needs_human")

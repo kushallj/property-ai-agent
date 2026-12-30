@@ -103,7 +103,7 @@ def test_office_shows_each_desk_and_today(client, connected):
     keys = [d["key"] for d in v["desks"]]
     assert keys == ["reception", "catalogue", "kyc", "missed_calls", "campaigns", "accounts", "manager"]
     missed = next(d for d in v["desks"] if d["key"] == "missed_calls")
-    assert missed["line_en"] == "0 of 1 missed callers messaged"
+    assert missed["line_en"] == "0 of 1 missed callers messaged" and missed["waiting"] == 1 and missed["state"] == "waiting"
     assert any(e["desk"] == "missed_calls" for e in v["feed"])
     assert v["unread"] == []
     assert client.get("/office").status_code == 200 and client.get("/start").status_code == 200
@@ -119,3 +119,10 @@ def test_property_office_has_its_own_desks(temp_db):
     t, _ = tenancy.create("Singh Properties", business_type="real_estate")
     keys = [d["key"] for d in office.view(t)["desks"]]
     assert keys[:3] == ["reception", "leads", "visits"]
+
+
+def test_a_bad_body_from_the_phone_system_is_a_400_not_a_crash(client, connected):
+    t, _, _ = connected
+    r = client.post(f"/missed-call/{t.id}", params={"token": missed_calls.token(t.id)}, content=b"{not json",
+                    headers={"Content-Type": "application/json"})
+    assert r.status_code == 400

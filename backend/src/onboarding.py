@@ -230,15 +230,29 @@ def _name(lines: list[str]) -> Optional[str]:
     return None
 
 
+_LABEL = re.compile(r"(?i)^\s*(address|addr|office|shop|pata|पता|दुकान|ऑफ़िस)\s*[:\-]\s*")
+# "2 and 3 BHK flats in Sector 62" describes what they sell, not where they sit
+_OFFERING = re.compile(r"(?i)\b(\d\s*bhk|bhk|flats?|apartments?|villas?|plots? for|for sale|for rent|on rent|resale)\b|₹|\brs\.?\s*\d|फ्लैट|किराए|बिक्री")
+
+
 def _address(lines: list[str], text: str, name: Optional[str] = None) -> Optional[str]:
+    def clean(ln: str) -> Optional[str]:
+        cleaned = _LABEL.sub("", ln)
+        cleaned = _PHONE.sub("", cleaned).strip(" ,.")
+        if name and cleaned.lower().startswith(name.lower() + ","):
+            cleaned = cleaned[len(name) + 1:].strip(" ,.")
+        return cleaned[:160] if len(cleaned) >= 8 else None
+
+    for ln in lines:  # a line they labelled as the address wins
+        label = _LABEL.match(ln)
+        strong = label and re.match(r"(?i)address|addr|pata|पता", label.group(1))
+        placed = re.search(_ADDRESS_WORDS, ln, re.I) or _PINCODE.search(_PHONE.sub(" ", ln))
+        if label and (strong or placed) and not re.search(r"(?i)\b(timing|hours)\b", ln) and (found := clean(ln)):
+            return found
     for ln in lines:
-        if (re.search(_ADDRESS_WORDS, ln, re.I) or _PINCODE.search(_PHONE.sub(" ", ln))) and not re.search(r"(?i)\b(timing|hours)\b", ln):
-            cleaned = re.sub(r"(?i)^\s*(address|addr|pata|पता)\s*[:\-]\s*", "", ln)
-            cleaned = _PHONE.sub("", cleaned).strip(" ,.")
-            if name and cleaned.lower().startswith(name.lower() + ","):
-                cleaned = cleaned[len(name) + 1:].strip(" ,.")
-            if len(cleaned) >= 8:
-                return cleaned[:160]
+        if ((re.search(_ADDRESS_WORDS, ln, re.I) or _PINCODE.search(_PHONE.sub(" ", ln)))
+                and not re.search(r"(?i)\b(timing|hours)\b", ln) and not _OFFERING.search(ln) and (found := clean(ln))):
+            return found
     return None
 
 
@@ -301,6 +315,10 @@ def read_business(text: str) -> dict:
     }
 
 
+HINDI_DAYS = {"Monday": "सोमवार", "Tuesday": "मंगलवार", "Wednesday": "बुधवार", "Thursday": "गुरुवार", "Friday": "शुक्रवार",
+              "Saturday": "शनिवार", "Sunday": "रविवार"}
+
+
 def _sentence_list(days: list[str]) -> str:
     return days[0] if len(days) == 1 else ", ".join(days[:-1]) + " and " + days[-1]
 
@@ -314,7 +332,9 @@ def starter_answers(profile: dict, name: str) -> dict[str, str]:
     if profile.get("hours"):
         closed = profile.get("closed_on") or []
         hours = f"We're open {profile['hours']}" + (f", closed on {_sentence_list(closed)}" if closed else ", all days") + "."
-        hi = f"हम {profile['hours']} तक खुले हैं" + (f", {_sentence_list(closed)} को बंद।" if closed else ", हर दिन।")
+        hi_days = [HINDI_DAYS[d] for d in closed]
+        hi = (f"हम {profile['hours'].replace(' to ', ' से ')} तक खुले हैं"
+              + (f", {' और '.join(hi_days)} को बंद।" if closed else ", हर दिन।"))
         for q in ("what are your timings", "what are your hours", "when are you open", "what time do you open", "timings", "shop timings",
                   "opening hours", "kab khulte ho", "dukaan kab khulti hai", "क्या समय है", "समय क्या है"):
             out[q] = f"{hours} {hi}"
@@ -354,19 +374,21 @@ def mark(tenant_id: str, step: str) -> dict:
     """Record a finished step once; the first time is kept. Live follows on its own once a channel and a test are done."""
     if step not in STEPS:
         raise ValueError(f"Unknown step {step}")
-    row = _row(tenant_id)
-    if not row:
-        raise KeyError(tenant_id)
-    steps = json.loads(row["steps"] or "{}")
-    steps.setdefault(step, _now())
-    live_at = row["live_at"]
-    if not live_at and "test" in steps and ("whatsapp" in steps or "telegram" in steps):
-        steps.setdefault("live", _now())
-        live_at = steps["live"]
+    opened = False
     with db.connect() as conn:
-        conn.execute("UPDATE onboarding SET steps = ?, live_at = ? WHERE tenant_id = ?", (json.dumps(steps), live_at, tenant_id))
+        conn.execute("BEGIN IMMEDIATE")  # two steps finishing together must both be kept, and the office opens once
+        row = conn.execute("SELECT steps, live_at FROM onboarding WHERE tenant_id = ?", (tenant_id,)).fetchone()
+        if not row:
+            raise KeyError(tenant_id)
+        steps = json.loads(row["steps"] or "{}")
+        steps.setdefault(step, _now())
+        if not row["live_at"] and "test" in steps and ("whatsapp" in steps or "telegram" in steps):
+            steps.setdefault("live", _now())
+            opened = True
+        conn.execute("UPDATE onboarding SET steps = ?, live_at = coalesce(live_at, ?) WHERE tenant_id = ?",
+                     (json.dumps(steps), steps.get("live") if opened else None, tenant_id))
     record = progress(tenant_id)
-    if live_at and not row["live_at"]:
+    if opened:
         _welcome(tenant_id, record["seconds"])
     return record
 
@@ -443,15 +465,67 @@ def create(profile: dict, owner_whatsapp: Optional[str] = None, assistant_name: 
     trade = trade or profile.get("trade") or "real_estate"
     if trade not in tenancy.BUSINESS_TYPES:
         raise ValueError(f"trade must be one of: {', '.join(tenancy.BUSINESS_TYPES)}")
+    profile = clean_profile(profile)
     owner = owner_whatsapp or (profile.get("phones") or [None])[0]
+    if owner:
+        from src.campaigns import normalize_phone
+        digits = normalize_phone(owner)
+        if not digits:
+            raise ValueError("The owner's WhatsApp number doesn't look right. Use 10 digits, or + and the country code.")
+        owner = "+" + digits
     started = time.monotonic()
-    t, key = tenancy.create(name, business_type=trade, assistant_name=(assistant_name or "Riya").strip() or "Riya", broker_whatsapp=owner,
+    # A name in Hindi script has no letters for a web-safe id, so the id then comes from the trade and the phone number.
+    base = None if re.search(r"[a-z0-9]", name.lower()) else f"{trade.replace('_', '-')}-{(owner or '')[-4:] or 'shop'}".strip("-")
+    t, key = tenancy.create(name, tenancy._slug(base) if base else None, business_type=trade, assistant_name=(assistant_name or "Riya").strip() or "Riya", broker_whatsapp=owner,
                             ai_monthly_limit=300, notes="Set up with the quick start")
     now = _now()
     answers = starter_answers(profile, t.name)
+    try:
+        _seed(t, trade, profile, answers, now, language)
+    except Exception:  # no half-made account: the next try gets the same id
+        with db.connect() as conn:
+            conn.execute("DELETE FROM answers WHERE tenant = ?", (t.id,))
+            conn.execute("DELETE FROM materials WHERE tenant = ?", (t.id,))
+            conn.execute("DELETE FROM tenants WHERE id = ?", (t.id,))
+        raise
+    if sample_listings and trade == "real_estate":
+        db.load_listings(tenant_id=t.id)
+    record = progress(t.id)
+    record["answers_ready"] = len(answers)
+    record["setup_ms"] = round((time.monotonic() - started) * 1000)
+    return t, key, record
+
+
+def clean_profile(profile: dict) -> dict:
+    """The profile as sent back by the setup page, with anything malformed dropped rather than trusted."""
+    p = dict(profile or {})
+    items = []
+    for it in p.get("items") or []:
+        if not isinstance(it, dict) or not str(it.get("item") or "").strip():
+            continue
+        try:
+            price = int(it.get("price"))
+            moq = int(it["moq"]) if it.get("moq") not in (None, "") else None
+        except (TypeError, ValueError):
+            continue
+        if price <= 0 or (moq is not None and moq <= 0):
+            continue
+        items.append({"item": str(it["item"]).strip()[:60], "price": price, "unit": (str(it.get("unit") or "").strip()[:20] or None), "moq": moq})
+    p["items"] = items[:40]
+    for k in ("name", "hours", "address", "city", "upi", "website", "instagram", "gstin"):
+        if p.get(k) is not None and not isinstance(p[k], str):
+            p[k] = None
+        elif p.get(k):
+            p[k] = p[k].strip()[:160]
+    p["closed_on"] = [d for d in p.get("closed_on") or [] if d in _DAYS.values()]
+    p["phones"] = [x for x in p.get("phones") or [] if isinstance(x, str)][:5]
+    return p
+
+
+def _seed(t: tenancy.Tenant, trade: str, profile: dict, answers: dict, now: str, language: str) -> None:
     with db.connect() as conn:
         for q, a in answers.items():
-            conn.execute("INSERT OR REPLACE INTO answers(tenant,question,answer,approved,seen,updated) VALUES(?,?,?,1,1,?)",
+            conn.execute("INSERT OR REPLACE INTO answers(tenant,question,answer,approved,seen,updated,kind) VALUES(?,?,?,1,1,?,'profile')",
                          (t.id, q, a, int(time.time())))
         if trade == "construction":  # published rates need a minimum order; items without one wait for the owner in /admin
             for it in profile.get("items") or []:
@@ -460,12 +534,6 @@ def create(profile: dict, owner_whatsapp: Optional[str] = None, assistant_name: 
         conn.execute("INSERT INTO onboarding (tenant_id, profile, steps, started_at, language) VALUES (?,?,?,?,?)",
                      (t.id, json.dumps(profile, ensure_ascii=False), json.dumps({"profile": now, "team": now}), now,
                       "hi" if language == "hi" else "en"))
-    if sample_listings and trade == "real_estate":
-        db.load_listings(tenant_id=t.id)
-    record = progress(t.id)
-    record["answers_ready"] = len(answers)
-    record["setup_ms"] = round((time.monotonic() - started) * 1000)
-    return t, key, record
 
 
 def items_csv(profile: dict, retail: bool) -> Optional[str]:

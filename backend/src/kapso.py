@@ -84,8 +84,15 @@ def _call(method: str, path: str, body: Optional[dict] = None) -> Any:
 
 
 def setup_link(t: tenancy.Tenant, language: str = "en", provision_number: bool = False) -> dict:
-    """A setup link for this account, made once and reused until Kapso says it is used up."""
+    """A setup link for this account, made once and reused while Kapso still has it waiting for the owner."""
     row = onboarding.get(t.id) or {}
+    if row.get("setup_link_url") and not provision_number:
+        try:
+            state = link_status(t)
+        except KapsoError:
+            state = {}
+        if state.get("link") == "active" and state.get("status") in ("pending", None):
+            return {"url": row["setup_link_url"], "id": row.get("setup_link_id"), "expires_at": None, "reused": True}
     customer = row.get("kapso_customer_id")
     if not customer:
         customer = _call("POST", "/customers", {"customer": {"name": t.name, "external_customer_id": t.id}})["data"]["id"]
@@ -114,14 +121,36 @@ def link_status(t: tenancy.Tenant) -> dict:
             "link": mine.get("status")}
 
 
-def finish(tenant_id: str, phone_number_id: str, business_account_id: Optional[str] = None, display_number: Optional[str] = None) -> tenancy.Tenant:
-    """The number is connected: store it, have Kapso forward its messages here, and tick the step."""
+def finish(tenant_id: str, phone_number_id: str, display_number: Optional[str] = None) -> tenancy.Tenant:
+    """The number is connected: check it with Kapso, store it, have Kapso forward its messages here, and tick the step.
+
+    Nothing from the owner's browser is trusted: Kapso must say this number belongs to this account's Kapso customer,
+    and the business account id is taken from Kapso. A number already connected is left as it is.
+    """
     if not phone_number_id or not phone_number_id.isdigit():
         raise KapsoError("Kapso didn't send a WhatsApp number id.", 400)
+    current = tenancy.get(tenant_id)
+    if not current:
+        raise KapsoError("No such business.", 404)
+    if current.whatsapp_phone_number_id == phone_number_id and current.via_kapso:
+        return current  # a reload of the return page, or Kapso's webhook after the redirect
+    if current.whatsapp_ready():
+        raise KapsoError("This business already has a WhatsApp number connected. Change it from /platform if that's intended.", 409)
+    customer = (onboarding.get(tenant_id) or {}).get("kapso_customer_id")
+    try:
+        number = _call("GET", f"/whatsapp/phone_numbers/{phone_number_id}").get("data") or {}
+    except KapsoError as exc:
+        raise KapsoError("Kapso doesn't know this WhatsApp number yet. Please scan the QR code again.", 400) from exc
+    if not customer or number.get("customer_id") != customer:
+        raise KapsoError("This WhatsApp number wasn't connected through this business's link.", 400)
     fields: dict[str, Any] = {"whatsapp_phone_number_id": phone_number_id, "whatsapp_provider": "kapso"}
-    if business_account_id and business_account_id.isdigit():
-        fields["whatsapp_business_account_id"] = business_account_id
-    t = tenancy.update(tenant_id, **fields)
+    waba = str(number.get("business_account_id") or "")
+    if waba.isdigit():
+        fields["whatsapp_business_account_id"] = waba
+    try:
+        t = tenancy.update(tenant_id, **fields)
+    except ValueError as exc:  # the number is already on another business
+        raise KapsoError(str(exc), 409) from exc
     secret = os.getenv("KAPSO_WEBHOOK_SECRET")
     if secret:
         try:

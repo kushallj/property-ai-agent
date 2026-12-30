@@ -170,7 +170,11 @@
     $('sampleRow').hidden = p.trade !== 'real_estate';
     bizTitle();
     apply();
-    $('create').disabled = !($('name').value.trim());
+    canCreate();
+  }
+
+  function canCreate() {
+    $('create').disabled = !!tid || !$('name').value.trim(); // one business per page: "Set up another business" starts a new one
   }
 
   function bizTitle() {
@@ -180,6 +184,7 @@
   }
 
   async function create() {
+    if (tid) return;
     const btn = $('create');
     btn.disabled = true;
     btn.textContent = t('creating');
@@ -201,7 +206,8 @@
     baseAt = Date.now();
     $('tenantKey').textContent = record.api_key;
     $('missedUrl').textContent = record.missed_call_webhook;
-    sessionStorage.setItem('officeKey', record.api_key);
+    $('officeLink').href = '/office#key=' + encodeURIComponent(record.api_key); // the office page reads it once and removes it
+    btn.textContent = t('create');
     hire(record.team);
     steps(record);
     if (!record.channels.telegram) {
@@ -373,7 +379,7 @@
   };
   $('keybar').hidden = !!key;
   $('text').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(readNow, 350); });
-  $('name').addEventListener('input', () => { nameTouched = true; bizTitle(); $('create').disabled = !$('name').value.trim(); });
+  $('name').addEventListener('input', () => { nameTouched = true; bizTitle(); canCreate(); });
   $('trade').addEventListener('change', () => { $('sampleRow').hidden = $('trade').value !== 'real_estate'; tries(); });
   $('create').onclick = create;
   $('waLink').onclick = waLink;

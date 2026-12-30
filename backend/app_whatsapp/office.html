@@ -103,6 +103,8 @@ aside h2{font-family:var(--f-display);font-weight:500;font-size:19px;margin:0 0 
       none: 'आज अभी कुछ नहीं। काम होते ही यहाँ दिखेगा।', unread: (x) => `पढ़ नहीं पाए: ${x}`, wa: 'WhatsApp', tg: 'Telegram' },
   };
   let lang = localStorage.getItem('officeLang') || 'en', key = sessionStorage.getItem('officeKey') || '', data = null;
+  const passed = new URLSearchParams(location.hash.slice(1)).get('key'); // from the setup page; kept only in this tab
+  if (passed) { key = passed; sessionStorage.setItem('officeKey', key); history.replaceState(null, '', location.pathname); }
 
   function render() {
     const l = L[lang];

@@ -110,6 +110,50 @@ def test_create_makes_a_working_account_in_one_call(client, temp_db):
     assert db.get_usage(t.id)["ai_turns"] == 0
 
 
+def test_owner_number_is_stored_with_the_country_code(client, temp_db):
+    body, _ = setup_shop(client, owner_whatsapp="98100 12345")
+    assert tenancy.get(body["tenant"]).broker_whatsapp == "+919810012345"
+    bad = client.post("/platform/onboarding", headers=PLATFORM, json={"text": SHOP, "owner_whatsapp": "12345"})
+    assert bad.status_code == 400 and "number" in bad.json()["detail"]
+    assert [t.id for t in tenancy.list_all()] == ["default", body["tenant"]]
+
+
+def test_a_malformed_profile_from_the_page_is_cleaned_not_trusted(client, temp_db):
+    profile = onboarding.read_business("Gupta Building Materials\nCement ₹380/bag min 100")
+    profile["items"] += [{"price": 10, "moq": 5}, {"item": "Sand", "price": "lots"}, {"item": "Bricks", "price": 9, "moq": 1000}]
+    profile["hours"] = {"evil": True}
+    r = client.post("/platform/onboarding", headers=PLATFORM, json={"profile": profile, "trade": "construction"})
+    assert r.status_code == 200, r.text
+    rates = business.material_answers(r.json()["tenant"])
+    assert set(rates) == {business.normalize("Cement"), business.normalize("Bricks")}
+    assert r.json()["profile"]["hours"] is None
+
+
+def test_saved_setup_answers_survive_a_catalogue_change(client, temp_db):
+    body, key = setup_shop(client, text=HINDI)
+    business.learn(body["tenant"], "What is the parking policy", {"reply": "Free parking"})
+    with db.connect() as conn:
+        conn.execute("UPDATE answers SET approved=1 WHERE question=?", (business.normalize("What is the parking policy"),))
+    business.invalidate(body["tenant"])  # e.g. new listings uploaded
+    assert business.lookup(body["tenant"], "kab khulte ho")  # hours and address don't depend on the listings
+    assert business.lookup(body["tenant"], "What is the parking policy") is None
+
+
+def test_steps_finishing_together_are_all_kept_and_the_office_opens_once(client, temp_db, monkeypatch):
+    import threading
+    body, _ = setup_shop(client)
+    tid = body["tenant"]
+    tenancy.update(tid, whatsapp_phone_number_id="1112223334", whatsapp_token="tok")
+    monkeypatch.setattr(notify.httpx, "post", lambda url, **kw: httpx.Response(200, json={"messages": [{"id": "w"}]}, request=httpx.Request("POST", url)))
+    notify.sent_log.clear()
+    threads = [threading.Thread(target=onboarding.mark, args=(tid, s)) for s in ("whatsapp", "test", "telegram", "test", "whatsapp")]
+    [th.start() for th in threads]
+    [th.join() for th in threads]
+    p = onboarding.progress(tid)
+    assert p["live"] and {s["step"] for s in p["steps"] if s["done_at"]} == set(onboarding.STEPS)
+    assert sum(1 for _, text in notify.sent_log if text.startswith("Your office is open!")) == 1
+
+
 def test_create_refuses_without_a_name(client, temp_db):
     r = client.post("/platform/onboarding", headers=PLATFORM, json={"text": "98110 22334"})
     assert r.status_code == 400 and "name" in r.json()["detail"]
@@ -155,8 +199,9 @@ def test_unknown_business_is_404(client, temp_db):
 
 # ---------- WhatsApp through Kapso ----------
 class FakeKapso:
-    def __init__(self):
+    def __init__(self, numbers=None):
         self.calls = []
+        self.numbers = numbers or {}  # phone number id -> Kapso customer id
 
     def request(self, method, url, json=None, headers=None, timeout=None):
         self.calls.append((method, url, json, headers))
@@ -168,13 +213,17 @@ class FakeKapso:
             return httpx.Response(200, json={"data": [{"id": "link-1", "status": "active", "whatsapp_setup_status": "pending"}]})
         if "/webhooks" in url:
             return httpx.Response(201, json={"data": {"id": "wh-1"}})
+        if "/whatsapp/phone_numbers/" in url and method == "GET":
+            pid = url.rsplit("/", 1)[1]
+            if pid in self.numbers:
+                return httpx.Response(200, json={"data": {"phone_number_id": pid, "customer_id": self.numbers[pid], "business_account_id": "555"}})
         return httpx.Response(404, json={})
 
 
 def test_kapso_link_connects_the_number_and_replies_go_through_kapso(client, temp_db, monkeypatch):
     monkeypatch.setenv("KAPSO_API_KEY", "kapso-key")
     monkeypatch.setenv("KAPSO_WEBHOOK_SECRET", "wh-secret")
-    fake = FakeKapso()
+    fake = FakeKapso({"123456789": "cust-1", "222333444": "someone-else"})
     monkeypatch.setattr(kapso.httpx, "request", fake.request)
     body, _ = setup_shop(client, language="hi")
     tid = body["tenant"]
@@ -189,12 +238,21 @@ def test_kapso_link_connects_the_number_and_replies_go_through_kapso(client, tem
     # a forged return is refused
     forged = client.get("/start/whatsapp-done", params={"tenant": tid, "sig": "0" * 32, "phone_number_id": "999"})
     assert "valid" in forged.text and "connected" not in forged.text and not tenancy.get(tid).whatsapp_phone_number_id
+    # a real link with someone else's number, or a number Kapso doesn't know, is refused too
+    for pid in ("222333444", "999"):
+        r = client.get("/start/whatsapp-done", params={"tenant": tid, "sig": kapso.sign(tid), "phone_number_id": pid})
+        assert "Not connected" in r.text and not tenancy.get(tid).whatsapp_phone_number_id
     ok = client.get("/start/whatsapp-done", params={"tenant": tid, "sig": kapso.sign(tid), "phone_number_id": "123456789",
-                                                    "business_account_id": "555", "display_phone_number": "+91 98110 22334"})
+                                                    "business_account_id": "666", "display_phone_number": "+91 98110 22334"})
     assert "WhatsApp connected" in ok.text
+    hooks = sum(1 for c in fake.calls if "/webhooks" in c[1])
+    again = client.get("/start/whatsapp-done", params={"tenant": tid, "sig": kapso.sign(tid), "phone_number_id": "123456789"})
+    assert "WhatsApp connected" in again.text and sum(1 for c in fake.calls if "/webhooks" in c[1]) == hooks  # a reload adds nothing
+    later = client.get("/start/whatsapp-done", params={"tenant": tid, "sig": kapso.sign(tid), "phone_number_id": "222333444"})
+    assert "already has a WhatsApp number" in later.text and tenancy.get(tid).whatsapp_phone_number_id == "123456789"
     t = tenancy.get(tid)
     assert t.via_kapso and t.whatsapp_phone_number_id == "123456789" and t.whatsapp_business_account_id == "555" and t.whatsapp_ready()
-    hook = fake.calls[-1]
+    hook = next(c for c in fake.calls if "/webhooks" in c[1])
     assert hook[1].endswith("/whatsapp/phone_numbers/123456789/webhooks")
     assert hook[2]["whatsapp_webhook"] == {"url": "https://agents.example.in/webhook/kapso", "events": ["whatsapp.message.received"],
                                            "secret_key": "wh-secret"}
@@ -251,7 +309,7 @@ def test_kapso_webhook_answers_customers_once(client, temp_db, monkeypatch):
 def test_kapso_platform_event_connects_the_number(client, temp_db, monkeypatch):
     monkeypatch.setenv("KAPSO_API_KEY", "kapso-key")
     monkeypatch.setenv("KAPSO_WEBHOOK_SECRET", "wh-secret")
-    monkeypatch.setattr(kapso.httpx, "request", FakeKapso().request)
+    monkeypatch.setattr(kapso.httpx, "request", FakeKapso({"777888999": "cust-9"}).request)
     body, _ = setup_shop(client)
     onboarding.save(body["tenant"], kapso_customer_id="cust-9")
     kapso_post(client, {"phone_number_id": "777888999", "customer": {"id": "cust-9"}, "project": {"id": "p"}},
@@ -289,7 +347,6 @@ def test_telegram_bot_in_two_taps(client, temp_db, monkeypatch):
     monkeypatch.setattr(telegram_bots.httpx, "post", fake.post)
     links = client.post(f"/platform/onboarding/{tid}/telegram-link", headers=PLATFORM).json()
     assert links["start"].startswith("https://t.me/KushallAgentsBot?start=ob-") and links["qr"].startswith("<svg")
-    assert links["direct"] == "https://t.me/newbot/KushallAgentsBot/shree_balaji_fashions_bot?name=Shree%20Balaji%20Fashions"
     code = links["start"].split("ob-")[1]
 
     secret = telegram_bots.manager_secret()
@@ -318,18 +375,41 @@ def test_telegram_bot_in_two_taps(client, temp_db, monkeypatch):
     assert fake.calls[-1] == sent and sum(1 for c in fake.calls if c[1] == "sendMessage" and c[0] == "123:managed-token") == 1
 
 
-def test_telegram_direct_link_matches_by_username(client, temp_db, monkeypatch):
+def test_a_stranger_cannot_attach_a_bot_to_a_business_in_setup(client, temp_db, monkeypatch):
     monkeypatch.setenv("TELEGRAM_MANAGER_BOT_TOKEN", "999:manager")
     monkeypatch.setenv("TELEGRAM_MANAGER_BOT_USERNAME", "KushallAgentsBot")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "tg-secret")
-    monkeypatch.setattr(telegram_bots.httpx, "post", FakeTelegram().post)
+    fake = FakeTelegram()
+    monkeypatch.setattr(telegram_bots.httpx, "post", fake.post)
     body, _ = setup_shop(client)
-    tid = telegram_bots.on_manager_update({"managed_bot": {"user": {"id": 1}, "bot": {"id": 9, "username": "shree_balaji_fashions_bot"}}})
-    assert tid == body["tenant"] and tenancy.get(tid).telegram_bot_token
-    assert telegram_bots.on_manager_update({"managed_bot": {"user": {"id": 2}, "bot": {"id": 10, "username": "someone_else_bot"}}}) is None
+    # the bot even has the username we would have suggested, but its creator never scanned the business's code
+    assert telegram_bots.on_manager_update({"managed_bot": {"user": {"id": 1}, "bot": {"id": 9, "username": "shree_balaji_fashions_bot"}}}) is None
+    assert not tenancy.get(body["tenant"]).telegram_bot_token and not any(m == "getManagedBotToken" for _, m, _ in fake.calls)
 
 
 def test_suggested_usernames_are_valid_for_telegram(temp_db):
     t = tenancy.Tenant(id="9-to-5-garments-and-sarees-wholesale-delhi", name="x")
     u = telegram_bots.suggested_username(t)
     assert u.endswith("_bot") and 5 <= len(u) <= 32 and u[0].isalpha()
+
+
+# ---------- found by hand-testing the running app ----------
+def test_a_hindi_name_still_gets_a_readable_account_id(client, temp_db):
+    body, _ = setup_shop(client, text=HINDI)
+    assert body["tenant"].endswith("-3210") and body["tenant"] != "broker"
+    assert tenancy.get(body["tenant"]).name == "सिंह प्रॉपर्टीज़"
+
+
+def test_a_project_line_is_not_taken_for_the_office_address():
+    found = onboarding.read_business(HINDI)
+    assert found["address"] is None and found["city"] == "Noida"
+    labelled = onboarding.read_business("Sharma Realty\n2/3 BHK flats in Sector 62\nOffice: Shop 4, Sector 18 market, Noida 201301")
+    assert labelled["address"] == "Shop 4, Sector 18 market, Noida 201301"
+    assert onboarding.read_business("Sharma Realty\nOffice: 10am-7pm\nShop 4, Sector 18 market, Noida")["address"] == "Shop 4, Sector 18 market, Noida"
+
+
+def test_the_hindi_half_of_the_timings_answer_is_in_hindi():
+    found = onboarding.read_business(HINDI)
+    hours = next(a for a in onboarding.starter_answers(found, found["name"]).values() if "10:00" in a)
+    hindi = hours.split("हम", 1)[1]
+    assert "से" in hindi and "मंगलवार" in hindi and " to " not in hindi and "Tuesday" not in hindi
