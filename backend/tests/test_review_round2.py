@@ -338,3 +338,17 @@ def test_progress_shows_telegram_done_once_the_bot_is_saved(client, temp_db):
     tenancy.update(body["tenant"], telegram_bot_token="55:bot")
     step = next(s for s in onboarding.progress(body["tenant"])["steps"] if s["step"] == "telegram")
     assert step["done_at"]
+
+
+def test_a_bot_whose_step_wasnt_ticked_still_opens_the_office(client, temp_db):
+    body, _ = setup_shop(client)
+    tenancy.update(body["tenant"], telegram_bot_token="55:bot")  # as if ticking the step had failed
+    record = onboarding.mark(body["tenant"], "test")
+    assert record["live"] and next(s for s in record["steps"] if s["step"] == "telegram")["done_at"]
+
+
+def test_an_answer_that_isnt_telegrams_is_treated_as_maybe_sent(client, temp_db, monkeypatch):
+    t, _ = tenancy.create("Kanak Jewellers", business_type="jewellery")
+    t = tenancy.update(t.id, telegram_bot_token="55:bot")
+    monkeypatch.setattr(telegram_bots.httpx, "post", lambda url, json=None, **kw: httpx.Response(200, text="<html>proxy</html>"))
+    assert telegram_bots.deliver(t, "88", "Hi") == ("unknown", "")

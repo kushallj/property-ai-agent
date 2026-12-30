@@ -66,9 +66,12 @@ def call(token: str, method: str, body: Optional[dict] = None) -> Any:
         detail = f"Telegram refused it: {data.get('description') or r.status_code}"
         if r.status_code == 429:  # busy: nothing was sent; it says how long to wait
             wait = (data.get("parameters") or {}).get("retry_after")
-            raise TelegramError(detail, 400, retry_after=min(float(wait), 15) if isinstance(wait, (int, float)) else RETRY_SECONDS)
+            ok = isinstance(wait, (int, float)) and not isinstance(wait, bool)
+            raise TelegramError(detail, 400, retry_after=max(0.0, min(float(wait), 15.0)) if ok else RETRY_SECONDS)
         if r.status_code >= 500:  # down or a gateway error: it may or may not have gone through
             raise TelegramError(detail, 502, retry_after=RETRY_SECONDS)
+        if not data and r.status_code < 400:  # an answer that isn't Telegram's: it may have gone through, so don't send again
+            raise TelegramError(detail, 502)
         raise TelegramError(detail, 400)
     return data.get("result")
 
