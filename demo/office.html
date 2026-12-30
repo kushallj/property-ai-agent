@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your office, while you sleep</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Mukta:wght@400;500;700&display=swap">
+<style>
+:root{--night:#0E2E29;--night-2:#123A34;--night-line:#2C5A52;--chalk:#E9E2D2;--soft:#9DBDB5;--dim:#7FA39B;--marigold:#F2A93B;--rust:#C9573A;
+  --paper:#FBF7EF;--ink:#1D1A16;--bubble-in:#FFFFFF;--bubble-out:#DCEFE6;
+  --f-display:"Fraunces","Noto Serif Devanagari",Georgia,serif;--f-body:"Mukta","Noto Sans Devanagari",system-ui,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{background:var(--night);color:var(--chalk);font:16px/1.5 var(--f-body);overflow-x:hidden}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(var(--night-line) 1px,transparent 1px),
+  linear-gradient(90deg,var(--night-line) 1px,transparent 1px);background-size:40px 40px;opacity:.14}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--marigold);outline-offset:2px}
+.top{position:relative;z-index:2;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 24px;border-bottom:1px solid var(--night-line)}
+.top .firm{margin-right:auto;display:flex;gap:8px;align-items:center;color:var(--dim);font-size:14px}
+.top input,.top select{background:var(--night-2);border:1px solid var(--night-line);border-radius:8px;padding:6px 10px}
+.top input{width:210px;max-width:44vw;font-weight:600;color:var(--chalk)}
+.lang{display:flex;border:1px solid var(--night-line);border-radius:99px;overflow:hidden}
+.lang button{border:0;background:transparent;padding:5px 12px;cursor:pointer;color:var(--soft)}
+.lang button[aria-pressed="true"]{background:var(--chalk);color:var(--night)}
+.play{border:0;border-radius:99px;padding:8px 20px;background:var(--marigold);color:var(--night);font-weight:700;cursor:pointer}
+.stage{position:relative;z-index:1;display:grid;grid-template-columns:330px 1fr 250px;gap:24px;padding:20px 24px 28px;align-items:start}
+@media (max-width:1100px){.stage{grid-template-columns:1fr}.phone{max-width:380px;justify-self:center}}
+.caption{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:20px;flex-wrap:wrap;min-height:96px}
+.caption h1{font-family:var(--f-display);font-weight:700;font-size:clamp(28px,3.3vw,46px);line-height:1.08;margin:0;max-width:22em;transition:opacity .35s}
+.caption h1.fade{opacity:0}
+.clock{font-family:var(--f-display);font-variant-numeric:tabular-nums;font-size:52px;line-height:1;color:var(--marigold);text-align:right;white-space:nowrap}
+.clock small{display:block;font:13px var(--f-body);color:var(--soft);text-align:right}
+/* the customer's phone */
+.phone{background:#0A211D;border:1px solid var(--night-line);border-radius:30px;padding:12px;box-shadow:0 30px 60px rgba(0,0,0,.35)}
+.phone .bar{display:flex;align-items:center;gap:10px;padding:8px 10px 12px;color:var(--chalk)}
+.phone .avatar{width:34px;height:34px;border-radius:50%;background:var(--marigold);color:var(--night);display:grid;place-items:center;font-weight:700}
+.phone .who b{display:block;font-size:15px}.phone .who span{font-size:12px;color:var(--soft)}
+.screen{background:#E9E3D6;border-radius:20px;height:470px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:12px;gap:8px}
+.msg{max-width:86%;padding:7px 11px 5px;border-radius:12px;font-size:14.5px;line-height:1.4;color:var(--ink);white-space:pre-wrap;animation:pop .35s ease-out}
+.msg time{display:block;text-align:right;font-size:11px;color:#6B6358;margin-top:2px}
+.msg.in{align-self:flex-start;background:var(--bubble-in);border-bottom-left-radius:3px}
+.msg.out{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:3px}
+.msg.sys{align-self:center;background:#F7E6C8;font-size:13px;text-align:center}
+.msg.photo{padding:5px}.msg.photo .ph{height:110px;border-radius:9px;background:linear-gradient(135deg,#C98B5A,#7E4B2A);display:grid;place-items:end start;padding:8px;color:#fff;font-size:12px}
+@keyframes pop{from{transform:translateY(8px);opacity:0}}
+.typing{align-self:flex-end;background:var(--bubble-out);border-radius:12px;padding:8px 12px;display:flex;gap:4px}
+.typing i{width:6px;height:6px;border-radius:50%;background:#6B6358;animation:dot 1s infinite}.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes dot{50%{opacity:.2}}
+/* office */
+.office .floor{width:100%;height:auto}
+.feed{display:grid;gap:6px;margin-top:10px;font-size:14px;min-height:96px}
+.feed div{display:grid;grid-template-columns:4.6em 1fr;gap:8px;color:#BFD6CF;animation:pop .35s ease-out}
+.feed time{color:var(--dim);font-variant-numeric:tabular-nums}
+/* tallies */
+.tally{display:grid;gap:16px}
+.tally div b{display:block;font-family:var(--f-display);font-size:40px;line-height:1;color:var(--chalk);font-variant-numeric:tabular-nums;transition:color .4s}
+.tally div b.bump{color:var(--marigold)}
+.tally div span{font-size:14px;color:var(--soft)}
+/* the end card */
+.end{grid-column:1/-1;background:var(--paper);color:var(--ink);border-radius:18px;padding:28px;display:grid;grid-template-columns:1.1fr 1fr;gap:28px}
+@media (max-width:900px){.end{grid-template-columns:1fr}}
+.end h2{font-family:var(--f-display);font-size:32px;line-height:1.1;margin:0 0 10px}
+.end p{margin:0 0 10px;color:#4A443B}
+.end label{display:grid;gap:4px;font-size:14px;color:#6B6358;margin-bottom:14px}
+.end input[type=range]{width:100%;accent-color:#0F6B5C}
+.end input[type=number]{border:1px solid #E6DDCC;border-radius:8px;padding:7px 10px;background:#fff;max-width:180px}
+.big{font-family:var(--f-display);font-size:46px;line-height:1;color:#0F6B5C;font-variant-numeric:tabular-nums}
+.small{font-size:13px;color:#6B6358}
+.floor .walls{fill:none;stroke:#4C7A71;stroke-width:2}.floor .door{stroke:var(--night);stroke-width:6}.floor .swing{fill:none;stroke:#4C7A71;stroke-dasharray:3 4}
+.floor .plan-label{fill:var(--dim);font:13px var(--f-body);letter-spacing:.04em}
+.desk .top{fill:#123A34;stroke:#3E6B62;stroke-width:1.5;transition:fill .7s,stroke .7s}
+.desk .screen{fill:#0B2622;stroke:#3E6B62;transition:fill .7s}
+.desk .glow{fill:var(--marigold);opacity:0;transition:opacity .8s}
+.desk .lamp{fill:#2E524B;transition:fill .7s}
+.desk .person{opacity:.35;transition:opacity .7s}
+.desk .person .head,.desk .person .shoulders{fill:#C9B99A}
+.desk .name{fill:var(--dim);font:600 16px var(--f-body);transition:fill .7s}
+.desk .role{fill:#5E8880;font:13px var(--f-body)}
+.desk .line{fill:#BFD6CF;font:12px var(--f-body)}
+.desk.working .top{fill:#1C4A42;stroke:var(--marigold)}.desk.working .glow{opacity:.32}.desk.working .lamp{fill:var(--marigold)}
+.desk.working .screen{fill:#2B6E62}.desk.working .person{opacity:1}.desk.working .name{fill:#FFF4DE}
+.desk .badge circle{fill:var(--rust)}.desk .badge-n{fill:#fff;font:700 13px var(--f-body)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="firm"><span id="forLabel">Demo for</span><input id="firm" value="Sharma Properties" maxlength="40" aria-label="Business name"></div>
+  <select id="trade" aria-label="Business type">
+    <option value="real_estate">Property</option><option value="garments">Garments</option>
+    <option value="jewellery">Jewellery</option><option value="construction">Building materials</option>
+  </select>
+  <div class="lang" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="hi" aria-pressed="false">हिं</button></div>
+  <button class="play" id="play" type="button">Play</button>
+</div>
+<div class="stage">
+  <div class="caption"><h1 id="caption">Your office, at 11 at night.</h1><div class="clock" id="clock">11:00 PM<small id="clockLabel">your shop is closed</small></div></div>
+  <div class="phone" aria-label="A customer's phone">
+    <div class="bar"><div class="avatar" id="avatar">S</div><div class="who"><b id="chatName">Sharma Properties</b><span id="chatSub">usually replies instantly</span></div></div>
+    <div class="screen" id="screen"></div>
+  </div>
+  <div class="office"><div id="floor"></div><div class="feed" id="feed" aria-live="polite"></div></div>
+  <div class="tally" aria-live="polite">
+    <div><b id="n-replies">0</b><span id="l-replies">customers answered</span></div>
+    <div><b id="n-leads">0</b><span id="l-leads">serious buyers found</span></div>
+    <div><b id="n-missed">0</b><span id="l-missed">missed callers won back</span></div>
+    <div><b id="n-money">₹0</b><span id="l-money">payments followed up</span></div>
+    <div><b id="n-hours">0.0</b><span id="l-hours">hours of work done (estimate)</span></div>
+  </div>
+  <section class="end" id="end" hidden>
+    <div>
+      <h2 id="endTitle">That was one night.</h2>
+      <p id="endLine"></p>
+      <p id="endHow" class="small"></p>
+    </div>
+    <div>
+      <label><span id="enqLabel">Enquiries a day</span><input id="enq" type="range" min="10" max="500" step="10" value="60"><b id="enqVal" class="small"></b></label>
+      <label><span id="salaryLabel">Monthly salary of one front-desk person (₹)</span><input id="salary" type="number" min="0" step="1000" value="18000"></label>
+      <div class="big" id="staffCost">₹0</div>
+      <p class="small" id="staffLine"></p>
+    </div>
+  </section>
+</div>
+<script>
+(function () {
+  // ---------- the floor (same drawing as the live /office page) ----------
+  const NS = 'http://www.w3.org/2000/svg', W = 760, DW = 200, DH = 96, GX = 40, GY = 64, TOP = 70, COLS = 3;
+  const mk = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+  const tx = (p, x, y, v, c, an) => { const t = mk('text', { x, y, class: c, 'text-anchor': an || 'start' }, p); t.textContent = v; return t; };
+  function place(i, n) {
+    if (i === 0) return { x: (W - DW) / 2, y: TOP + Math.ceil((n - 1) / COLS) * (DH + GY) };
+    const j = i - 1, r = Math.floor(j / COLS), c = j % COLS, inRow = Math.min(COLS, n - 1 - r * COLS), rw = inRow * DW + (inRow - 1) * GX;
+    return { x: (W - rw) / 2 + c * (DW + GX), y: TOP + r * (DH + GY) };
+  }
+  function drawFloor(desks) {
+    const box = document.getElementById('floor'), n = desks.length, H = TOP + (Math.ceil((n - 1) / COLS) + 1) * (DH + GY) + 30;
+    box.textContent = '';
+    const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, class: 'floor', role: 'img', 'aria-label': S().office }, box);
+    mk('rect', { x: 8, y: 8, width: W - 16, height: H - 16, rx: 6, class: 'walls' }, svg);
+    mk('path', { d: `M ${W / 2 - 46} ${H - 8} h 92`, class: 'door' }, svg);
+    mk('path', { d: `M ${W / 2 - 46} ${H - 8} a 46 46 0 0 1 46 -46`, class: 'swing' }, svg);
+    tx(svg, 26, 40, S().office, 'plan-label');
+    desks.forEach((d, i) => {
+      const p = place(i, n), g = mk('g', { class: 'desk', 'data-key': d.key, transform: `translate(${p.x} ${p.y})` }, svg);
+      mk('rect', { x: 0, y: 0, width: DW, height: DH, rx: 4, class: 'top' }, g);
+      mk('circle', { cx: 24, cy: 24, r: 22, class: 'glow' }, g); mk('circle', { cx: 24, cy: 24, r: 7, class: 'lamp' }, g);
+      mk('rect', { x: DW - 62, y: 12, width: 46, height: 30, rx: 3, class: 'screen' }, g);
+      const who = mk('g', { class: 'person', transform: `translate(${DW / 2} ${DH + 16})` }, g);
+      mk('ellipse', { cx: 0, cy: 8, rx: 22, ry: 10, class: 'shoulders' }, who); mk('circle', { cx: 0, cy: 0, r: 11, class: 'head' }, who);
+      tx(g, 46, 30, d.name, 'name'); tx(g, 46, 48, lang === 'hi' ? d.hi : d.en, 'role');
+      tx(g, 14, 76, '', 'line');
+    });
+  }
+  function desk(key, on, line) {
+    const g = document.querySelector(`.desk[data-key="${key}"]`);
+    if (!g) return;
+    g.classList.toggle('working', on);
+    if (line !== undefined) g.querySelector('.line').textContent = line.length > 34 ? line.slice(0, 33) + '…' : line;
+  }
+
+  // ---------- words ----------
+  const WORDS = {
+    en: { play: 'Play', pause: 'Pause', again: 'Play again', demoFor: 'Demo for', office: 'Your office', online: 'usually replies instantly',
+      closed: 'your shop is closed', open: 'your shop opens at 10', replies: 'customers answered', leads: 'serious buyers found', missed: 'missed callers won back',
+      money: 'payments followed up', hours: 'hours of work done (estimate)', endTitle: 'That was one night.', enq: 'Enquiries a day', salary: 'Monthly salary of one front-desk person (₹)',
+      endLine: (f, n) => `While the owner of ${f} slept, the team answered ${n.replies} customers, found ${n.leads} serious buyer${n.leads === 1 ? '' : 's'}, won back ${n.missed} missed callers and lined up ${money(n.money)} of payments to collect.`,
+      endHow: 'Every reply came from the business’s own price list and rules. Bookings, payments and anything sensitive waited for the owner’s YES on WhatsApp.',
+      staff: (p, e) => `At ${e} enquiries a day, answering all of them around the clock takes about ${p} people in shifts. Example numbers; change them to the client's.` },
+    hi: { play: 'चलाएँ', pause: 'रोकें', again: 'फिर से चलाएँ', demoFor: 'डेमो', office: 'आपका ऑफ़िस', online: 'तुरंत जवाब देते हैं',
+      closed: 'दुकान बंद है', open: 'दुकान 10 बजे खुलेगी', replies: 'ग्राहकों को जवाब', leads: 'पक्के ख़रीदार मिले', missed: 'मिस्ड कॉल वाले वापस आए',
+      money: 'पेमेंट की याद दिलाई', hours: 'घंटे का काम हुआ (अनुमान)', endTitle: 'यह सिर्फ़ एक रात थी।', enq: 'रोज़ की पूछताछ', salary: 'एक रिसेप्शनिस्ट की महीने की सैलरी (₹)',
+      endLine: (f, n) => `जब ${f} के मालिक सो रहे थे, टीम ने ${n.replies} ग्राहकों को जवाब दिया, ${n.leads} पक्के ख़रीदार ढूँढे, ${n.missed} मिस्ड कॉल वालों को वापस जोड़ा और ${money(n.money)} की वसूली तैयार की।`,
+      endHow: 'हर जवाब बिज़नेस की अपनी रेट लिस्ट और नियमों से आया। बुकिंग, पेमेंट और हर नाज़ुक बात पर मालिक के WhatsApp पर YES का इंतज़ार किया गया।',
+      staff: (p, e) => `रोज़ ${e} पूछताछ, चौबीसों घंटे जवाब देने के लिए शिफ़्ट में लगभग ${p} लोग चाहिए। ये उदाहरण के आँकड़े हैं; क्लाइंट के हिसाब से बदलिए।` },
+  };
+  let lang = 'en';
+  const S = () => WORDS[lang];
+  const money = (n) => '₹' + (n >= 100000 ? (n / 100000).toFixed(n % 100000 ? 1 : 0) + (lang === 'hi' ? ' लाख' : ' L') : n.toLocaleString('en-IN'));
+
+  // ---------- the team and the night, for each trade ----------
+  const A = {
+    reception: ['Riya', 'Reception', 'रिसेप्शन'], leads: ['Zoya', 'Lead scoring', 'लीड स्कोरिंग'], visits: ['Vikram', 'Site visits', 'साइट विज़िट'],
+    catalogue: ['Sana', 'Catalogue and photos', 'कैटलॉग और फ़ोटो'], kyc: ['Rohit', 'Buyer GST check', 'GST जाँच'], quotes: ['Raghav', 'Quote desk', 'कोटेशन'],
+    missed_calls: ['Arjun', 'Missed calls', 'मिस्ड कॉल'], campaigns: ['Kabir', 'Campaigns', 'कैंपेन'], accounts: ['Meera', 'Payments', 'पेमेंट'], manager: ['Dev', 'Morning brief', 'सुबह की रिपोर्ट'],
+  };
+  const TEAM = { real_estate: ['reception', 'leads', 'visits', 'missed_calls', 'campaigns', 'accounts', 'manager'],
+    garments: ['reception', 'catalogue', 'kyc', 'missed_calls', 'campaigns', 'accounts', 'manager'],
+    jewellery: ['reception', 'catalogue', 'missed_calls', 'campaigns', 'accounts', 'manager'],
+    construction: ['reception', 'quotes', 'missed_calls', 'accounts', 'manager'] };
+  const FIRM = { real_estate: 'Sharma Properties', garments: 'Shree Balaji Fashions', jewellery: 'Kanak Jewellers', construction: 'Gupta Building Materials' };
+  // Each step: at (seconds into the play), clock, caption, chat bubble(s), desks lit, feed line, tally changes.
+  function night(trade) {
+    const T = {
+      real_estate: [
+        { in: ['Hi, 2BHK chahiye Noida Extension mein, 80 lakh tak. Ready to move.', 'नमस्ते, नोएडा एक्सटेंशन में 2BHK चाहिए, 80 लाख तक। रेडी टू मूव।'],
+          out: ['Namaste! Two ready-to-move 2BHKs fit:\n1. Gaur City 7th Ave, 890 sq ft, ₹68 L\n2. Ace Divino, 1,005 sq ft, ₹79 L\nHome loan already approved?',
+                'नमस्ते! आपके बजट में दो रेडी-टू-मूव 2BHK हैं:\n1. गौर सिटी 7th Ave, 890 sq ft, ₹68 लाख\n2. ऐस दिविनो, 1,005 sq ft, ₹79 लाख\nक्या होम लोन अप्रूव हो गया है?'] },
+        { in: ['Haan loan approved hai. Saturday ko dekh sakte hain?', 'हाँ, लोन अप्रूव है। शनिवार को देख सकते हैं?'],
+          out: ['Saturday 11 AM at Gaur City works. I\'m confirming with Mr. Sharma and will message you here.', 'शनिवार सुबह 11 बजे गौर सिटी में हो सकता है। शर्मा जी से पक्का करके यहीं बताती हूँ।'],
+          lead: ['Scored 86/100: Hot. Loan ready, buying this month', '86/100 नंबर: हॉट। लोन तैयार, इसी महीने ख़रीदना है'] },
+        { sys: ['Mr. Sharma replied YES on WhatsApp. Visit confirmed.', 'शर्मा जी ने WhatsApp पर YES कहा। विज़िट पक्की।'], visit: true },
+      ],
+      garments: [
+        { in: ['Cotton kurti ka rate? 200 piece chahiye, Jaipur ke liye', 'कॉटन कुर्ती का रेट? 200 पीस चाहिए, जयपुर के लिए'],
+          out: ['Cotton kurti: ₹450 a piece, minimum 50 pieces. 200 pieces: ₹90,000 + GST. Sending photos of the 4 colours in stock.', 'कॉटन कुर्ती: ₹450 प्रति पीस, कम से कम 50 पीस। 200 पीस: ₹90,000 + GST। स्टॉक के 4 रंगों की फ़ोटो भेज रही हूँ।'],
+          photo: ['Cotton kurti · 4 colours', 'कॉटन कुर्ती · 4 रंग'] },
+        { in: ['Blue wala 120, pink 80. Bill kis naam se banega?', 'नीला 120, गुलाबी 80। बिल किस नाम से बनेगा?'],
+          out: ['Please share your firm name and GSTIN for the bill.', 'बिल के लिए अपनी फ़र्म का नाम और GSTIN भेजिए।'],
+          lead: ['Wholesale order ₹90,000: GST details asked', '₹90,000 का होलसेल ऑर्डर: GST डिटेल माँगी'] },
+        { in: ['Mahalaxmi Textiles, 08AAACM1234F1Z2', 'महालक्ष्मी टेक्सटाइल्स, 08AAACM1234F1Z2'],
+          out: ['Thank you! GSTIN checked: Mahalaxmi Textiles, Rajasthan. Order sent to the owner to confirm in the morning.', 'धन्यवाद! GSTIN जाँचा: महालक्ष्मी टेक्सटाइल्स, राजस्थान। ऑर्डर सुबह पक्का करने के लिए मालिक को भेज दिया।'],
+          visit: true },
+      ],
+      jewellery: [
+        { in: ['Silver payal hai? Wife ke birthday ke liye, 5,000 tak', 'चांदी की पायल है? पत्नी के जन्मदिन के लिए, 5,000 तक'],
+          out: ['Yes! Three hallmarked silver payals under ₹5,000. Sending photos now.', 'जी हाँ! ₹5,000 तक की तीन हॉलमार्क चांदी की पायल हैं। अभी फ़ोटो भेज रही हूँ।'],
+          photo: ['Silver payal · 3 designs', 'चांदी की पायल · 3 डिज़ाइन'] },
+        { in: ['Doosra wala pasand aaya. Kal shop pe aa sakta hoon?', 'दूसरी वाली पसंद आई। कल दुकान आ सकता हूँ?'],
+          out: ['Of course. We\'re open 10:30 AM to 8:30 PM. I\'ve asked the team to keep design 2 aside for you.', 'ज़रूर। हम सुबह 10:30 से रात 8:30 तक खुले हैं। डिज़ाइन 2 आपके लिए अलग रखवा दी है।'],
+          lead: ['Ready buyer, visiting tomorrow', 'पक्का ग्राहक, कल आएगा'] },
+        { sys: ['The owner got a note to keep design 2 aside.', 'मालिक को डिज़ाइन 2 अलग रखने का संदेश गया।'], visit: true },
+      ],
+      construction: [
+        { in: ['OPC 53 cement rate? 400 bag, site Raipur Mowa', 'OPC 53 सीमेंट का रेट? 400 बैग, साइट रायपुर मोवा'],
+          out: ['OPC 53: ₹380 a bag, minimum 100 bags. For 400 bags to Mowa, I\'ll get freight and stock confirmed by the team first thing in the morning.', 'OPC 53: ₹380 प्रति बैग, कम से कम 100 बैग। मोवा के लिए 400 बैग का भाड़ा और स्टॉक सुबह टीम से पक्का करवाता हूँ।'] },
+        { in: ['TMT bhi chahiye, 2 ton. Kal tak delivery?', 'TMT भी चाहिए, 2 टन। कल तक डिलीवरी?'],
+          out: ['Noted: TMT, 2 tonnes, delivery needed tomorrow. A quote with freight will reach you here by 10 AM.', 'लिख लिया: TMT, 2 टन, कल डिलीवरी। भाड़े के साथ कोटेशन सुबह 10 बजे तक यहीं मिलेगा।'],
+          lead: ['Quote request: 400 bags + 2 t TMT, ~₹2.8 L', 'कोटेशन: 400 बैग + 2 टन TMT, लगभग ₹2.8 लाख'] },
+        { sys: ['Quote request placed on the owner\'s desk for the morning.', 'कोटेशन सुबह के लिए मालिक की डेस्क पर।'], visit: true },
+      ],
+    }[trade];
+    const second = TEAM[trade][1], third = { real_estate: 'visits', garments: 'kyc', jewellery: 'catalogue', construction: 'quotes' }[trade];
+    return [
+      { at: 1, clock: '11:42 PM', cap: ['11:42 PM. A customer writes. Your shop is closed.', 'रात 11:42। एक ग्राहक ने मैसेज किया। दुकान बंद है।'] },
+      { at: 2.5, chat: { in: T[0].in }, desk: 'reception' },
+      { at: 4.5, chat: { out: T[0].out }, photo: T[0].photo, desk: 'reception', feed: ['Riya answered in 9 seconds', 'रिया ने 9 सेकंड में जवाब दिया'], n: { replies: 1 }, cap: ['Riya answers from your own price list, in their language.', 'रिया आपकी अपनी रेट लिस्ट से, उनकी भाषा में जवाब देती है।'] },
+      { at: 8, clock: '11:44 PM', chat: { in: T[1].in }, desk: 'reception' },
+      { at: 10, chat: { out: T[1].out }, desk: second, line: T[1].lead, feed: T[1].lead, n: { replies: 1, leads: 1 }, cap: [`${A[second][0]} spots a serious buyer and tells you.`, `${A[second][0]} ने पक्के ग्राहक को पहचाना और आपको बताया।`] },
+      { at: 14, clock: '7:52 AM', chat: T[2].in ? { in: T[2].in } : null, sys: T[2].sys, desk: third, cap: ['Anything that commits you waits for your YES.', 'आपको जो भी पक्का करना है, उस पर आपके YES का इंतज़ार होता है।'] },
+      { at: 16, chat: T[2].out ? { out: T[2].out } : null, desk: third, feed: [`${A[third][0]} finished the paperwork`, `${A[third][0]} ने बाक़ी काम पूरा किया`], n: { replies: T[2].out ? 1 : 0 } },
+      { at: 19, clock: '8:30 AM', clear: true, sys: ['Good morning! Today: 1 serious buyer to follow up and 3 payment reminders to send. Everything else is done.', 'सुप्रभात! आज: 1 पक्के ग्राहक से बात करनी है और 3 पेमेंट रिमाइंडर भेजने हैं। बाक़ी सब हो गया।'], header: 'Dev',
+        desk: 'manager', feed: ['Dev sent the morning brief', 'देव ने सुबह की रिपोर्ट भेजी'], cap: ['And at 8:30, one message tells you your whole day.', 'और सुबह 8:30 बजे, एक मैसेज में पूरा दिन।'] },
+      { at: 23, clock: '9:14 AM', clear: true, sys: ['Missed call from +91 98xxx 41230 while you were busy.', 'आप व्यस्त थे, +91 98xxx 41230 से मिस्ड कॉल।'], desk: 'missed_calls', cap: ['9:14 AM. You miss a call at the counter.', 'सुबह 9:14। काउंटर पर व्यस्त थे, एक कॉल छूट गई।'] },
+      { at: 25, chat: { out: ['Namaste! Sorry we missed your call. How can I help? You can type here, or we\'ll call you back.', 'नमस्ते! माफ़ कीजिए, आपकी कॉल नहीं उठा पाए। बताइए, कैसे मदद करें? यहीं लिखिए, या हम कॉल बैक करेंगे।'] },
+        desk: 'missed_calls', feed: ['Arjun WhatsApped the missed caller', 'अर्जुन ने मिस्ड कॉल वाले को WhatsApp किया'], n: { missed: 1, replies: 1 }, cap: ['Arjun WhatsApps every caller you couldn\'t pick up.', 'जो कॉल आप नहीं उठा पाए, अर्जुन उन्हें तुरंत WhatsApp करता है।'] },
+      { at: 27.5, chat: { in: ['Haan, details bhej do please', 'हाँ, डिटेल भेज दीजिए'] }, desk: 'reception', n: { replies: 5 }, feed: ['Five more customers answered overnight', 'रात भर में पाँच और ग्राहकों को जवाब'] },
+      { at: 30, clock: '9:30 AM', desk: 'accounts', line: ['3 reminders ready, ₹2.4 L overdue', '3 रिमाइंडर तैयार, ₹2.4 लाख बकाया'], feed: ['Meera lined up 3 payment reminders', 'मीरा ने 3 पेमेंट रिमाइंडर तैयार किए'], n: { money: 240000 },
+        cap: ['Meera tells you who owes what, and drafts the reminder.', 'मीरा बताती है किसका कितना बाक़ी है, और रिमाइंडर तैयार रखती है।'] },
+      { at: 34.5, end: true },
+    ];
+  }
+
+  // ---------- playing ----------
+  let steps = [], i = 0, timers = [], playing = false, started = 0, pausedAt = 0, n = {}, trade = 'real_estate';
+  const $ = (id) => document.getElementById(id);
+  function reset() {
+    timers.forEach(clearTimeout); timers = []; i = 0; playing = false; n = { replies: 0, leads: 0, missed: 0, money: 0 };
+    trade = $('trade').value; steps = night(trade);
+    $('screen').textContent = ''; $('feed').textContent = ''; $('end').hidden = true;
+    drawFloor(TEAM[trade].map((k) => ({ key: k, name: A[k][0], en: A[k][1], hi: A[k][2] })));
+    setClock('11:00 PM', S().closed); caption(lang === 'hi' ? 'रात 11 बजे, आपका ऑफ़िस।' : 'Your office, at 11 at night.');
+    tallies(); $('play').textContent = S().play; header();
+  }
+  function header(name) {
+    $('chatName').textContent = name || $('firm').value || FIRM[trade];
+    $('avatar').textContent = (name || $('firm').value || 'S').trim().charAt(0).toUpperCase();
+    $('chatSub').textContent = S().online;
+  }
+  function setClock(c, label) { $('clock').firstChild.textContent = c; $('clockLabel').textContent = label; }
+  function caption(text) { const h = $('caption'); h.classList.add('fade'); setTimeout(() => { h.textContent = text; h.classList.remove('fade'); }, 250); }
+  function bubble(kind, text, clock) {
+    const m = document.createElement('div'); m.className = `msg ${kind}`; m.textContent = text;
+    if (clock && kind !== 'sys') { const t = document.createElement('time'); t.textContent = clock; m.appendChild(t); }
+    $('screen').appendChild(m);
+    while ($('screen').children.length > 7) $('screen').firstChild.remove();
+  }
+  function photo(label) {
+    const m = document.createElement('div'); m.className = 'msg out photo';
+    const p = document.createElement('div'); p.className = 'ph'; p.textContent = label; m.appendChild(p); $('screen').appendChild(m);
+  }
+  function typing(ms) {
+    const t = document.createElement('div'); t.className = 'typing'; t.innerHTML = '<i></i><i></i><i></i>'; $('screen').appendChild(t);
+    timers.push(setTimeout(() => t.remove(), ms));
+  }
+  function feedLine(text, clock) {
+    const row = document.createElement('div'), time = document.createElement('time'), span = document.createElement('span');
+    time.textContent = clock; span.textContent = text; row.append(time, span); $('feed').prepend(row);
+    while ($('feed').children.length > 4) $('feed').lastChild.remove();
+  }
+  function tallies(bump) {
+    const set = (id, v) => { const b = $(id); if (b.textContent !== String(v)) { b.textContent = v; if (bump) { b.classList.add('bump'); setTimeout(() => b.classList.remove('bump'), 900); } } };
+    set('n-replies', n.replies); set('n-leads', n.leads); set('n-missed', n.missed); set('n-money', money(n.money));
+    set('n-hours', ((n.replies * 3 + n.missed * 4 + n.leads * 6 + (n.money ? 15 : 0)) / 60).toFixed(1));
+  }
+  let lastClock = '11:00 PM';
+  function run(s) {
+    const L = lang === 'hi' ? 1 : 0;
+    if (s.end) return finish();
+    if (s.clock) { lastClock = s.clock; setClock(s.clock, /PM$/.test(s.clock) ? S().closed : S().open); }
+    if (s.cap) caption(s.cap[L]);
+    if (s.clear) $('screen').textContent = '';
+    header(s.header);
+    document.querySelectorAll('.desk.working').forEach((g) => { if (g.dataset.key !== s.desk) g.classList.remove('working'); });
+    if (s.desk) desk(s.desk, true, s.line ? s.line[L] : undefined);
+    if (s.sys) bubble('sys', s.sys[L]);
+    if (s.chat && s.chat.in) bubble('in', s.chat.in[L], lastClock);
+    if (s.chat && s.chat.out) { typing(700); timers.push(setTimeout(() => { bubble('out', s.chat.out[L], lastClock); if (s.photo) photo(s.photo[L]); }, 700)); }
+    if (s.feed) feedLine(s.feed[L], lastClock);
+    if (s.n) { for (const k in s.n) n[k] += s.n[k]; tallies(true); }
+  }
+  function schedule(from) {
+    started = performance.now() - from * 1000;
+    for (; i < steps.length; i++) {
+      const s = steps[i], wait = (s.at - from) * 1000;
+      timers.push(setTimeout(() => run(s), Math.max(0, wait)));
+    }
+  }
+  function play() {
+    if (playing) { // pause
+      playing = false; pausedAt = (performance.now() - started) / 1000; timers.forEach(clearTimeout); timers = [];
+      i = steps.findIndex((s) => s.at > pausedAt); if (i < 0) i = steps.length; $('play').textContent = S().play; return;
+    }
+    if (!$('end').hidden || i >= steps.length) { reset(); pausedAt = 0; }
+    playing = true; $('play').textContent = S().pause; schedule(pausedAt || 0);
+  }
+  function finish() {
+    playing = false; $('play').textContent = S().again;
+    document.querySelectorAll('.desk').forEach((g, k) => setTimeout(() => g.classList.add('working'), k * 140));
+    $('endTitle').textContent = S().endTitle; $('endLine').textContent = S().endLine($('firm').value || FIRM[trade], n); $('endHow').textContent = S().endHow;
+    $('end').hidden = false; calc(); $('end').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function calc() {
+    const e = +$('enq').value, sal = +$('salary').value || 0;
+    // One person answers about 60 enquiries in an 8-hour shift; round the clock needs three shifts.
+    const people = Math.max(1, Math.ceil(e / 60)) * 3;
+    $('enqVal').textContent = e; $('enqLabel').textContent = S().enq; $('salaryLabel').textContent = S().salary;
+    $('staffCost').textContent = '₹' + (people * sal).toLocaleString('en-IN') + (lang === 'hi' ? ' / महीना' : ' / month');
+    $('staffLine').textContent = S().staff(people, e);
+  }
+  function words() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll('.lang button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+    $('forLabel').textContent = S().demoFor;
+    for (const k of ['replies', 'leads', 'missed', 'money', 'hours']) $('l-' + k).textContent = S()[k];
+    const opts = { real_estate: ['Property', 'प्रॉपर्टी'], garments: ['Garments', 'कपड़ा'], jewellery: ['Jewellery', 'ज्वेलरी'], construction: ['Building materials', 'बिल्डिंग मटीरियल'] };
+    [...$('trade').options].forEach((o) => { o.textContent = opts[o.value][lang === 'hi' ? 1 : 0]; });
+  }
+  document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => { lang = b.dataset.lang; words(); reset(); }));
+  $('trade').addEventListener('change', () => { $('firm').value = FIRM[$('trade').value]; reset(); });
+  $('firm').addEventListener('input', () => header());
+  $('play').addEventListener('click', play);
+  $('enq').addEventListener('input', calc); $('salary').addEventListener('input', calc);
+  const q = new URLSearchParams(location.search);
+  if (q.get('lang') === 'hi') lang = 'hi';
+  if (q.get('trade') && TEAM[q.get('trade')]) { $('trade').value = q.get('trade'); $('firm').value = FIRM[q.get('trade')]; }
+  if (q.get('firm')) $('firm').value = q.get('firm').slice(0, 40);
+  words(); reset();
+})();
+</script>
+</body>
+</html>

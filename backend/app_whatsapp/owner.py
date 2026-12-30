@@ -126,7 +126,7 @@ def update_product(t, body):
                     raise HTTPException(409, "Reload the latest materials before saving.")
                 conn.execute("INSERT OR REPLACE INTO materials VALUES(?,?,?,?,?)",
                              (t.id, body.name, body.price, body.moq, body.unit))
-                conn.execute("UPDATE answers SET approved=0 WHERE tenant=?", (t.id,))
+                conn.execute(f"UPDATE answers SET approved=0 WHERE {business.CATALOGUE_ANSWERS}", (t.id,))
         elif t.uses_services:
             columns, rows = sheet(t.id, t.retail)
             if body.revision != revision((columns, rows)):
@@ -164,7 +164,7 @@ def update_product(t, body):
                     (t.id, body.listing_id, body.name, body.city, body.locality, body.bhk, body.price,
                      body.carpet_sqft, body.possession, int(body.possession.lower() in ("ready", "ready to move")),
                      body.builder or "To confirm", body.rera_id or "To confirm"))
-                conn.execute("UPDATE answers SET approved=0 WHERE tenant=?", (t.id,))
+                conn.execute(f"UPDATE answers SET approved=0 WHERE {business.CATALOGUE_ANSWERS}", (t.id,))
     return {"saved": body.name}
 
 

@@ -65,9 +65,13 @@ def learn(tenant, text, result):
             WHERE tenant=? AND approved=0 ORDER BY seen DESC,updated DESC LIMIT -1 OFFSET 100)""", (tenant,))
 
 
+APPROVAL_DAYS = 30  # an approved answer is used this long, then the owner checks it again
+CATALOGUE_ANSWERS = "tenant=? AND coalesce(kind,'') != 'profile'"  # hours and address don't change with the catalogue
+
+
 def invalidate(tenant):
     with db.connect() as conn:
-        conn.execute("UPDATE answers SET approved=0 WHERE tenant=?", (tenant,))
+        conn.execute(f"UPDATE answers SET approved=0 WHERE {CATALOGUE_ANSWERS}", (tenant,))
 
 
 def web_search(query, page):

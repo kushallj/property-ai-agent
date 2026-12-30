@@ -1,5 +1,8 @@
 """Outbound WhatsApp messages through the WhatsApp Business Cloud API, per broker.
 
+A number connected through a Kapso setup link sends through Kapso's pass-through to the same API
+(same request body, X-API-Key instead of a Meta token).
+
 Each broker sends from their own number (tenant.wa_phone_number_id()). Without a number
 and token the message is logged instead, so local runs and tests never send anything.
 """
@@ -9,6 +12,8 @@ import logging
 import os
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Optional
 
 import httpx
@@ -18,6 +23,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 sent_log: list[tuple[str, str]] = []  # (to, text), for local runs and tests
+_quiet: ContextVar[bool] = ContextVar("owner_alerts_off", default=False)
+
+
+@contextmanager
+def owner_alerts_off():
+    """For test chats: the turn runs as usual, but the owner's phone gets nothing."""
+    token = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(token)
 
 
 def _tenant(tenant: "Optional[Tenant]") -> "Tenant":
@@ -31,8 +47,9 @@ def whatsapp_configured(tenant: "Optional[Tenant]" = None) -> bool:
     return _tenant(tenant).whatsapp_ready()
 
 
-def _graph_url(path: str) -> str:
-    return f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION', 'v21.0')}/{path}"
+def _graph_url(path: str, t: "Optional[Tenant]" = None) -> str:
+    """Meta's Cloud API, or Kapso's pass-through to it for numbers connected with a Kapso setup link."""
+    return _tenant(t).wa_api(path) if t is not None else f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION', 'v21.0')}/{path}"
 
 
 def send_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> bool:
@@ -53,8 +70,8 @@ def deliver_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> t
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "text",
                "text": {"preview_url": False, "body": text[:4096]}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
+        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages", t), json=payload,
+                       headers=t.wa_headers(), timeout=15)
         r.raise_for_status()
     except httpx.HTTPError as exc:
         logger.error("WhatsApp send for %s to %s failed: %s", t.id, to, exc)
@@ -78,8 +95,8 @@ def send_whatsapp_image(to: str, url: str, caption: str = "", tenant: "Optional[
         return False
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "image", "image": {"link": url, "caption": caption[:1024]}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
+        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages", t), json=payload,
+                       headers=t.wa_headers(), timeout=15)
         r.raise_for_status()
         return True
     except httpx.HTTPError as exc:
@@ -106,8 +123,8 @@ def send_template(to: str, template_name: str, language: str, body_params: list[
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "template",
                "template": {"name": template_name, "language": {"code": language}, "components": components}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=20)
+        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages", t), json=payload,
+                       headers=t.wa_headers(), timeout=20)
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         return False, None, 1, "Could not connect"
     except httpx.HTTPError:
@@ -125,8 +142,8 @@ def list_templates(tenant: "Optional[Tenant]" = None) -> list[dict]:
     waba = t.wa_business_account_id()
     if not (waba and t.wa_token()):
         return []
-    r = httpx.get(_graph_url(f"{waba}/message_templates"), params={"fields": "name,language,status,category,components", "limit": 200},
-                  headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=20)
+    r = httpx.get(_graph_url(f"{waba}/message_templates", t), params={"fields": "name,language,status,category,components", "limit": 200},
+                  headers=t.wa_headers(), timeout=20)
     r.raise_for_status()
     out = []
     for tpl in r.json().get("data", []):
@@ -140,6 +157,9 @@ def list_templates(tenant: "Optional[Tenant]" = None) -> list[dict]:
 def notify_broker(text: str, tenant: "Optional[Tenant]" = None) -> bool:
     t = _tenant(tenant)
     broker = t.broker_number()
+    if _quiet.get():
+        sent_log.append(("broker (test chat, not sent)", text))
+        return False
     if not broker:
         sent_log.append(("broker", text))
         logger.info("[Broker alert for %s, no broker number set] %s", t.id, text)

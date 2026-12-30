@@ -22,11 +22,16 @@ from src.util.india import now_ist
 DEFAULT = db.DEFAULT_TENANT
 EDITABLE = ("name", "assistant_name", "broker_whatsapp", "whatsapp_phone_number_id", "whatsapp_token",
             "whatsapp_business_account_id", "whatsapp_app_secret", "daily_limit", "ai_monthly_limit",
-            "campaign_hours", "status", "notes", "business_type")
+            "campaign_hours", "status", "notes", "business_type", "whatsapp_provider", "telegram_bot_token",
+            "telegram_bot_username")
 BUSINESS_TYPES = ("real_estate", "garments", "construction", "jewellery")
 # Shops answered by the Rust services, each with its own pack in services/packs/<type>.json.
 SERVICE_TYPES = ("garments", "jewellery")
-SECRETS = ("whatsapp_token", "whatsapp_app_secret")
+SECRETS = ("whatsapp_token", "whatsapp_app_secret", "telegram_bot_token")
+# "meta": the business's or platform's own Meta app (token on the row or WHATSAPP_TOKEN).
+# "kapso": connected through Kapso's setup link; messages go through Kapso's Meta proxy with KAPSO_API_KEY.
+WHATSAPP_PROVIDERS = ("meta", "kapso")
+KAPSO_GRAPH = "https://api.kapso.ai/meta/whatsapp"
 
 
 @dataclass
@@ -46,6 +51,13 @@ class Tenant:
     notes: Optional[str] = None
     created_at: Optional[str] = None
     business_type: Optional[str] = "real_estate"
+    whatsapp_provider: Optional[str] = None
+    telegram_bot_token: Optional[str] = field(default=None, repr=False)
+    telegram_bot_username: Optional[str] = None
+
+    @property
+    def via_kapso(self) -> bool:
+        return self.whatsapp_provider == "kapso"
 
     @property
     def uses_services(self) -> bool:
@@ -66,7 +78,18 @@ class Tenant:
 
     def wa_token(self) -> Optional[str]:
         # One Meta app (as a Tech Provider) can send for many numbers with one token, so others may share it.
+        if self.via_kapso:
+            return os.getenv("KAPSO_API_KEY")
         return self.whatsapp_token or os.getenv("WHATSAPP_TOKEN")
+
+    def wa_api(self, path: str) -> str:
+        """Where a Cloud API call for this number goes: Meta itself, or Kapso's pass-through to Meta."""
+        if self.via_kapso:
+            return f"{os.getenv('KAPSO_GRAPH_URL', KAPSO_GRAPH).rstrip('/')}/{os.getenv('KAPSO_API_VERSION', 'v24.0')}/{path}"
+        return f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION', 'v21.0')}/{path}"
+
+    def wa_headers(self) -> dict:
+        return {"X-API-Key": self.wa_token() or ""} if self.via_kapso else {"Authorization": f"Bearer {self.wa_token()}"}
 
     def wa_business_account_id(self) -> Optional[str]:
         return self.whatsapp_business_account_id or (os.getenv("WHATSAPP_BUSINESS_ACCOUNT_ID") if self.is_default else None)
@@ -88,6 +111,7 @@ class Tenant:
         d = {k: v for k, v in asdict(self).items() if k not in SECRETS}
         d["whatsapp_connected"] = self.whatsapp_ready()
         d["has_own_token"] = bool(self.whatsapp_token)
+        d["telegram_connected"] = bool(self.telegram_bot_token)
         return d
 
 
@@ -165,6 +189,14 @@ def any_whatsapp_live() -> bool:
     return bool(os.getenv("WHATSAPP_TOKEN")) or any(t.whatsapp_token for t in list_all())
 
 
+def by_telegram_username(username: Optional[str]) -> Optional[Tenant]:
+    if not username:
+        return None
+    with db.connect() as conn:
+        row = conn.execute("SELECT * FROM tenants WHERE lower(telegram_bot_username) = lower(?)", (username.lstrip("@"),)).fetchone()
+    return _from_row(row) if row else None
+
+
 def _slug(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "broker"
     slug, n = base, 2
@@ -209,6 +241,8 @@ def update(tenant_id: str, **fields) -> Tenant:
         raise ValueError("status must be active or paused")
     if changes.get("business_type") and changes["business_type"] not in BUSINESS_TYPES:
         raise ValueError(f"business_type must be one of: {', '.join(BUSINESS_TYPES)}")
+    if changes.get("whatsapp_provider") and changes["whatsapp_provider"] not in WHATSAPP_PROVIDERS:
+        raise ValueError(f"whatsapp_provider must be one of: {', '.join(WHATSAPP_PROVIDERS)}")
     pid = changes.get("whatsapp_phone_number_id")
     if pid:
         other = by_phone_number_id(pid)
