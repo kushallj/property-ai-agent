@@ -286,3 +286,20 @@ def test_the_telegram_qr_needs_the_servers_public_address(client, temp_db, manag
     monkeypatch.setenv("PUBLIC_URL", "http://not-https.example")
     r = client.post(f"/platform/onboarding/{body['tenant']}/telegram-link", headers=PLATFORM)
     assert r.status_code == 503 and "PUBLIC_URL" in r.json()["detail"]
+
+
+def test_a_refused_connect_is_not_retried_and_says_not_to_make_another_bot(client, temp_db, manager, monkeypatch):
+    monkeypatch.setattr(telegram_bots, "RETRY_SECONDS", 0)
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    real, tries = manager.post, []
+
+    def refuse(url, json=None, **kw):
+        if url.endswith("/setWebhook"):
+            tries.append(1)
+            return httpx.Response(200, json={"ok": False, "description": "bad webhook"})
+        return real(url, json=json, **kw)
+    monkeypatch.setattr(telegram_bots.httpx, "post", refuse)
+    assert made_bot(42, "balaji_bot") is None and len(tries) == 1
+    assert "don't make another bot" in manager.calls[-1][2]["text"]

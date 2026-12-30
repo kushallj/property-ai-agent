@@ -103,7 +103,7 @@ def links(t: tenancy.Tenant) -> dict:
     try:
         public_url()  # the new bot's webhook needs it, so say so now rather than after the owner has made the bot
     except KapsoError as exc:
-        raise TelegramError(exc.detail, 503) from exc
+        raise TelegramError("Set PUBLIC_URL to this server's https address first, so Telegram can reach it.", 503) from exc
     # A fresh code each time: one that was seen or scanned earlier stops working, and so does the button sent to whoever
     # scanned it. If that was the owner, the manager bot tells them to scan the new code and tap the button again.
     code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
@@ -171,23 +171,33 @@ def on_manager_update(update: dict) -> Optional[str]:
                 except TelegramError:
                     pass
             return None
+        unreachable = False
         for attempt in (1, 2):  # Telegram's second notice for this bot is dropped above, so retry here
             try:
                 _connect(tid, bot, user.get("id"))
                 return tid
             except TelegramError as exc:
-                if attempt == 1:
+                unreachable = exc.status == 502  # couldn't reach Telegram; a refusal won't change on a retry
+                if unreachable and attempt == 1:
                     time.sleep(RETRY_SECONDS)
                     continue
                 logger.error("Couldn't connect the new bot for %s: %s", tid, exc.detail)
             except Exception:
                 logger.exception("Couldn't connect the new bot for %s", tid)
             break
+        saved = tenancy.get(tid)
+        if saved and saved.telegram_bot_token:
+            return tid  # the bot was saved; only a later step failed
+        name = bot.get("username")
+        text = (f"Telegram didn't answer while I was connecting @{name}. Please wait a minute, scan the QR code on the setup "
+                f"screen again and tap the button. You can delete @{name} in @BotFather.\n"
+                f"बॉट जोड़ते समय Telegram ने जवाब नहीं दिया। एक मिनट बाद सेटअप स्क्रीन का QR कोड फिर से स्कैन करके बटन दबाइए।"
+                if unreachable else
+                f"I couldn't connect @{name} to your business. Please don't make another bot yet: ask the person setting up "
+                f"your account to check the server. You can delete @{name} in @BotFather.\n"
+                f"@{name} को आपके बिज़नेस से नहीं जोड़ पाया। अभी नया बॉट मत बनाइए, सेटअप करने वाले से सर्वर जाँचने को कहिए।")
         try:
-            call(token, "sendMessage", {"chat_id": user.get("id"), "text":
-                 f"Telegram didn't answer while I was connecting @{bot.get('username')} to your business. Please wait a minute, "
-                 f"scan the QR code on the setup screen again and tap the button. You can delete @{bot.get('username')} in @BotFather.\n"
-                 f"बॉट जोड़ते समय Telegram ने जवाब नहीं दिया। एक मिनट बाद सेटअप स्क्रीन का QR कोड फिर से स्कैन करके बटन दबाइए।"})
+            call(token, "sendMessage", {"chat_id": user.get("id"), "text": text})
         except TelegramError:
             pass
         return None
