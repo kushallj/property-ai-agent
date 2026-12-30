@@ -423,6 +423,11 @@ def by_telegram_code(code: str) -> Optional[str]:
     return r[0] if r else None
 
 
+def forget_telegram_user(user_id: int) -> None:
+    with db.connect() as conn:
+        conn.execute("UPDATE onboarding SET telegram_user = NULL WHERE telegram_user = ?", (user_id,))
+
+
 def by_telegram_user(user_id: int) -> Optional[str]:
     with db.connect() as conn:
         r = conn.execute("SELECT tenant_id FROM onboarding WHERE telegram_user = ? ORDER BY started_at DESC", (user_id,)).fetchone()

@@ -7,7 +7,8 @@
       keyph: 'Platform key (ADMIN_API_KEY)', unlock: 'Unlock', s1: 'Tell us about the business',
       s1hint: 'Their WhatsApp Business profile, Google listing, visiting card or price list. Hindi or English. Or press the mic and say it.',
       mic: 'Speak instead', micOn: 'Listening… press to stop', name: 'Business name', trade: 'Business type', t_real_estate: 'Property',
-      t_garments: 'Garments', t_jewellery: 'Jewellery', t_construction: 'Building materials', owner: "Owner's WhatsApp (for approvals)",
+      t_garments: 'Garments', t_jewellery: 'Jewellery', t_construction: 'Building materials', owner: "Owner's personal WhatsApp (for approvals)",
+      ownerHint: "This number came from the text. If it is the shop's own WhatsApp, put the owner's personal number here: the office can't send approvals to itself.",
       assistant: "Assistant's name", sample: 'Start with sample listings for the demo', create: 'Open the office', creating: 'Opening…',
       s2: 'Connect WhatsApp', s2hint: 'The owner scans this with their phone camera and logs in with Facebook. They can keep using the WhatsApp Business app on the same number.',
       waLink: 'Show the WhatsApp QR code', waScan: "Scan with the phone that has the business's WhatsApp.", openLink: 'Or open the link',
@@ -32,7 +33,8 @@
       keyph: 'प्लेटफ़ॉर्म की (ADMIN_API_KEY)', unlock: 'खोलें', s1: 'बिज़नेस के बारे में बताइए',
       s1hint: 'WhatsApp Business प्रोफ़ाइल, Google लिस्टिंग, विज़िटिंग कार्ड या रेट लिस्ट। हिंदी या English। या माइक दबाकर बोलिए।',
       mic: 'बोलकर बताइए', micOn: 'सुन रहे हैं… रोकने के लिए दबाइए', name: 'बिज़नेस का नाम', trade: 'बिज़नेस का प्रकार', t_real_estate: 'प्रॉपर्टी',
-      t_garments: 'कपड़ा', t_jewellery: 'ज्वेलरी', t_construction: 'बिल्डिंग मटीरियल', owner: 'मालिक का WhatsApp (मंज़ूरी के लिए)',
+      t_garments: 'कपड़ा', t_jewellery: 'ज्वेलरी', t_construction: 'बिल्डिंग मटीरियल', owner: 'मालिक का निजी WhatsApp (मंज़ूरी के लिए)',
+      ownerHint: 'यह नंबर ऊपर के टेक्स्ट से लिया है। अगर यह दुकान का ही WhatsApp है, तो मालिक का निजी नंबर डालिए: ऑफ़िस ख़ुद को मंज़ूरी नहीं भेज सकता।',
       assistant: 'असिस्टेंट का नाम', sample: 'डेमो के लिए सैंपल लिस्टिंग डालें', create: 'ऑफ़िस खोलें', creating: 'खुल रहा है…',
       s2: 'WhatsApp जोड़िए', s2hint: 'मालिक अपने फ़ोन के कैमरे से स्कैन करें और Facebook से लॉग इन करें। वही नंबर WhatsApp Business ऐप में भी चलता रहेगा।',
       waLink: 'WhatsApp QR कोड दिखाएँ', waScan: 'उस फ़ोन से स्कैन कीजिए जिसमें बिज़नेस का WhatsApp है।', openLink: 'या लिंक खोलिए',
@@ -163,7 +165,7 @@
     const p = read.profile;
     if (!nameTouched && p.name) $('name').value = p.name;
     $('trade').value = p.trade;
-    if (!$('owner').value && p.phones && p.phones[0]) $('owner').value = p.phones[0];
+    if (!$('owner').value && p.phones && p.phones[0]) { $('owner').value = p.phones[0]; $('ownerHint').hidden = false; }
     if (p.language === 'hi' && lang === 'en' && !sessionStorage.getItem('langChosen')) {
       lang = 'hi';
     }
@@ -380,6 +382,7 @@
   $('keybar').hidden = !!key;
   $('text').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(readNow, 350); });
   $('name').addEventListener('input', () => { nameTouched = true; bizTitle(); canCreate(); });
+  $('owner').addEventListener('input', () => { $('ownerHint').hidden = true; });
   $('trade').addEventListener('change', () => { $('sampleRow').hidden = $('trade').value !== 'real_estate'; tries(); });
   $('create').onclick = create;
   $('waLink').onclick = waLink;

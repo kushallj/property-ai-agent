@@ -142,6 +142,7 @@ details summary{cursor:pointer;color:var(--teal-ink);font-size:14px}
             <label><span data-t="owner">Owner's WhatsApp (for approvals)</span><input id="owner" inputmode="tel" placeholder="+91 98xxx xxxxx"></label>
             <label><span data-t="assistant">Assistant's name</span><input id="assistant" value="Riya" maxlength="30"></label>
           </div>
+          <p class="hint" id="ownerHint" hidden data-t="ownerHint">This number came from the text. If it is the shop's own WhatsApp, put the owner's personal number here: the office can't send approvals to itself.</p>
           <label id="sampleRow" class="hint" style="display:flex;gap:6px;align-items:center;min-width:0"><input id="sample" type="checkbox" style="width:auto"> <span data-t="sample">Start with sample listings for the demo</span></label>
           <div class="row"><button class="go" id="create" type="button" disabled data-t="create">Open the office</button></div>
         </div>

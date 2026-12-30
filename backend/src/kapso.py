@@ -29,7 +29,8 @@ from src import onboarding, tenancy
 
 logger = logging.getLogger(__name__)
 API = "https://api.kapso.ai/platform/v1"
-EVENTS = ["whatsapp.message.received"]
+STATUS_EVENTS = ("whatsapp.message.sent", "whatsapp.message.delivered", "whatsapp.message.read", "whatsapp.message.failed")
+EVENTS = ["whatsapp.message.received", *STATUS_EVENTS]
 # The setup page in the same colours as our own setup screen.
 THEME = {"primary_color": "#0F6B5C", "background_color": "#FBF7EF", "text_color": "#1D1A16", "muted_text_color": "#6B6358",
          "card_color": "#FFFFFF", "border_color": "#E6DDCC"}
@@ -135,7 +136,7 @@ def finish(tenant_id: str, phone_number_id: str, display_number: Optional[str] =
     if current.whatsapp_phone_number_id == phone_number_id and current.via_kapso:
         return current  # a reload of the return page, or Kapso's webhook after the redirect
     if current.whatsapp_ready():
-        raise KapsoError("This business already has a WhatsApp number connected. Change it from /platform if that's intended.", 409)
+        raise KapsoError("This business already has a WhatsApp number connected. To use this one instead, clear the old number in /platform first.", 409)
     customer = (onboarding.get(tenant_id) or {}).get("kapso_customer_id")
     try:
         number = _call("GET", f"/whatsapp/phone_numbers/{phone_number_id}").get("data") or {}
@@ -173,6 +174,22 @@ def verify(body: bytes, signature: str) -> bool:
         return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     return bool(signature) and hmac.compare_digest(expected, signature.strip().removeprefix("sha256="))
+
+
+def statuses(event: str, payload: dict) -> list[dict]:
+    """Kapso's delivery reports in Meta's own shape ({id, status, errors}), so campaigns and the inbox read them unchanged."""
+    if event not in STATUS_EVENTS:
+        return []
+    out = []
+    for item in (payload.get("data") if payload.get("batch") else [payload]) or []:
+        msg = item.get("message") or {}
+        k = msg.get("kapso") or {}
+        status = k.get("status") or event.rsplit(".", 1)[-1]
+        history = [h for h in k.get("statuses") or [] if h.get("status") == status]
+        if msg.get("id"):
+            out.append({"id": msg["id"], "status": status, "recipient_id": msg.get("to"),
+                        "errors": (history[-1].get("errors") if history else None) or []})
+    return out
 
 
 def messages(event: str, payload: dict) -> list[dict]:

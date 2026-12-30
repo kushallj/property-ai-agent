@@ -96,11 +96,9 @@ def links(t: tenancy.Tenant) -> dict:
     """The two ways for the owner to make their bot. Both need only their phone."""
     if not enabled():
         raise TelegramError("Telegram isn't set up on this server. Add TELEGRAM_MANAGER_BOT_TOKEN and TELEGRAM_MANAGER_BOT_USERNAME.", 503)
-    row = onboarding.get(t.id) or {}
-    code = row.get("telegram_code")
-    if not code:
-        code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
-        onboarding.save(t.id, telegram_code=code)
+    # A fresh code each time, and nobody has scanned it yet: a code that was seen or scanned earlier stops working
+    code = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
+    onboarding.save(t.id, telegram_code=code, telegram_user=None)
     return {"start": f"https://t.me/{manager()}?start=ob-{code}", "username": suggested_username(t)}
 
 
@@ -118,6 +116,7 @@ def _connect(tenant_id: str, bot: dict, owner_chat: Optional[int]) -> tenancy.Te
     call(token, "setWebhook", {"url": f"{public_url()}/telegram/bot/{tenant_id}", "secret_token": _secret(tenant_id),
                                "allowed_updates": ["message"]})
     t = tenancy.update(tenant_id, telegram_bot_token=token, telegram_bot_username=bot.get("username"))
+    onboarding.save(tenant_id, telegram_code=None)  # the code has done its job
     if onboarding.get(tenant_id):
         onboarding.mark(tenant_id, "telegram")
     if owner_chat:
@@ -165,7 +164,14 @@ def on_manager_update(update: dict) -> Optional[str]:
     if not t:
         call(token, "sendMessage", {"chat_id": chat, "text": "Please scan the QR code on the setup screen to make your business bot."})
         return None
-    onboarding.save(t.id, telegram_user=(msg.get("from") or {}).get("id"))
+    user = (msg.get("from") or {}).get("id")
+    scanned_by = (onboarding.get(t.id) or {}).get("telegram_user")
+    if t.telegram_bot_token or not user or (scanned_by and scanned_by != user):
+        call(token, "sendMessage", {"chat_id": chat, "text": "This code was already used. Press the Telegram button on the setup screen again "
+                                                              "for a new one.\nयह कोड इस्तेमाल हो चुका है। सेटअप स्क्रीन पर नया कोड लीजिए।"})
+        return None
+    onboarding.forget_telegram_user(user)  # the code they scanned last decides which business their next bot is for
+    onboarding.save(t.id, telegram_user=user)
     call(token, "sendMessage", {
         "chat_id": chat,
         "text": f"Namaste! Tap the button below to create the Telegram bot for {t.name}. It takes 10 seconds.\n"
@@ -175,6 +181,17 @@ def on_manager_update(update: dict) -> Optional[str]:
                                                                 "suggested_username": suggested_username(t)}}]],
                          "resize_keyboard": True, "one_time_keyboard": True}})
     return None
+
+
+def deliver(t: tenancy.Tenant, chat_id: int | str, text: str) -> tuple[str, str]:
+    """("sent", ""), ("failed", why) when Telegram said no, or ("unknown", "") when the request broke and may have gone out."""
+    if not t.telegram_bot_token:
+        return "failed", "Your Telegram bot isn't connected any more. Nothing was sent."
+    try:
+        call(t.telegram_bot_token, "sendMessage", {"chat_id": chat_id, "text": text[:4096]})
+        return "sent", ""
+    except TelegramError as exc:
+        return ("failed", "Telegram refused the reply. Nothing was sent.") if exc.status == 400 else ("unknown", "")
 
 
 def send(t: tenancy.Tenant, chat_id: int | str, text: str) -> bool:
@@ -188,8 +205,9 @@ def send(t: tenancy.Tenant, chat_id: int | str, text: str) -> bool:
         return False
 
 
-def on_customer_update(t: tenancy.Tenant, update: dict, answer: Callable[[str, str, dict], str]) -> Optional[str]:
-    """A customer wrote to the business's own bot. `answer(thread_local_id, text, lead)` returns the reply to send."""
+def on_customer_update(t: tenancy.Tenant, update: dict, answer: Callable[[str, str, dict], "str | dict"]) -> Optional[str]:
+    """A customer wrote to the business's own bot. `answer(thread_local_id, text, lead)` gives the reply to send:
+    the text, or the assistant's result with its `reply` and any product photos in `media`."""
     msg = update.get("message") or {}
     chat = msg.get("chat") or {}
     if chat.get("type") != "private" or not t.telegram_bot_token:
@@ -197,6 +215,7 @@ def on_customer_update(t: tenancy.Tenant, update: dict, answer: Callable[[str, s
     text = (msg.get("text") or "").strip()
     who = msg.get("from") or {}
     name = " ".join(x for x in (who.get("first_name"), who.get("last_name")) if x) or None
+    media: list = []
     if not text:
         reply = "Sorry, I can read text messages only for now. Please type your question."
     elif text.startswith("/start"):
@@ -204,7 +223,18 @@ def on_customer_update(t: tenancy.Tenant, update: dict, answer: Callable[[str, s
                  f"Ask me anything, in Hindi or English.")
     else:
         lead = {"source": "Telegram", **({"name": name} if name else {})}
-        reply = answer(f"tg-{chat['id']}", text, lead)
+        result = answer(f"tg-{chat['id']}", text, lead)
+        reply, media = (result.get("reply"), result.get("media") or []) if isinstance(result, dict) else (result, [])
     if reply:
         call(t.telegram_bot_token, "sendMessage", {"chat_id": chat["id"], "text": reply[:4096]})
+    failed = []
+    for m in media:
+        try:
+            call(t.telegram_bot_token, "sendPhoto", {"chat_id": chat["id"], "photo": m["url"], "caption": (m.get("caption") or "")[:1024]})
+        except TelegramError:
+            failed.append(m.get("caption") or m["url"])
+    if failed:
+        from src.util.notify import notify_broker
+        notify_broker(f"A Telegram customer asked for a photo but it didn't go through ({', '.join(failed)}). "
+                      f"Please send it yourself: {name or 'chat ' + str(chat['id'])} on @{t.telegram_bot_username}", t)
     return reply

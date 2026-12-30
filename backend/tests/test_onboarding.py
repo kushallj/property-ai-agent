@@ -254,7 +254,7 @@ def test_kapso_link_connects_the_number_and_replies_go_through_kapso(client, tem
     assert t.via_kapso and t.whatsapp_phone_number_id == "123456789" and t.whatsapp_business_account_id == "555" and t.whatsapp_ready()
     hook = next(c for c in fake.calls if "/webhooks" in c[1])
     assert hook[1].endswith("/whatsapp/phone_numbers/123456789/webhooks")
-    assert hook[2]["whatsapp_webhook"] == {"url": "https://agents.example.in/webhook/kapso", "events": ["whatsapp.message.received"],
+    assert hook[2]["whatsapp_webhook"] == {"url": "https://agents.example.in/webhook/kapso", "events": kapso.EVENTS,
                                            "secret_key": "wh-secret"}
 
     posted = []

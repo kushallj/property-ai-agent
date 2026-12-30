@@ -99,7 +99,9 @@ def conversations(t: Tenant, now: Optional[datetime] = None) -> list[dict]:
         left = timedelta(0)
         if on_whatsapp:
             left = WINDOW - (now - datetime.fromisoformat(windows.get(phone) or last["received_at"]))
-        blocked = ("" if on_telegram and t.telegram_bot_token else
+        blocked = ("A reply may already have reached them. Check Telegram, then mark this as dealt with."
+                   if on_telegram and t.telegram_bot_token and thread_id in doubt else
+                   "" if on_telegram and t.telegram_bot_token else
                    "They wrote to your Telegram bot, which isn't connected any more." if on_telegram else
                    "They wrote on your website or Instagram. Answer there, or call them." if not on_whatsapp else
                    "They asked you to stop messaging them. Call only if you have another reason to." if phone in stopped else
@@ -153,7 +155,7 @@ def reply(t: Tenant, thread_id: str, last_id: int, text: str, now: Optional[date
         local = thread_id.split(":", 1)[-1]
         if local.startswith("tg-") and send is deliver_whatsapp:
             from src import telegram_bots
-            status, detail = ("sent", "") if telegram_bots.send(t, local[3:], text) else ("failed", "Telegram refused the reply. Nothing was sent.")
+            status, detail = telegram_bots.deliver(t, local[3:], text)
         else:
             status, detail = send(chat["phone"], text, t)
     except Exception:  # the request may have gone out before it broke

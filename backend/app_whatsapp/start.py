@@ -20,7 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
-from src import kapso, missed_calls, office, onboarding, services, telegram_bots, tenancy
+from src import campaigns, inbox, kapso, missed_calls, office, onboarding, services, telegram_bots, tenancy
 from src.tenancy import Tenant
 from src.util import db
 from src.util.india import now_ist
@@ -176,7 +176,7 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
 
     @platform.post("/onboarding/{tid}/try")
     def try_it(tid: str, body: TryIn):
-        """Chat with the new assistant before any customer does. Never sent anywhere; kept out of the owner's inbox."""
+        """Chat with the new assistant before any customer does. Never sent anywhere: kept out of the owner's inbox and off their phone."""
         t = tenant_or_404(tid)
         try:
             result = handle_customer(t, f"{t.id}:dash-setup", body.message, {"name": "Setup test", "source": "Setup test"}, reply_to=None)
@@ -246,6 +246,9 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
                 except kapso.KapsoError as exc:  # e.g. already connected another way; nothing to retry
                     logger.warning("Kapso number for %s not connected: %s", tid, exc.detail)
             return
+        for status in kapso.statuses(event, payload):  # delivery reports for messages we sent
+            campaigns.apply_status(status)
+            inbox.apply_status(status)
         for m in kapso.messages(event, payload):
             t = tenancy.by_phone_number_id(m["phone_number_id"])
             if not t or not t.via_kapso or t.status != "active":
@@ -284,7 +287,10 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
     async def telegram_manager(request: Request, background: BackgroundTasks):
         if not telegram_bots.manager_secret_ok(request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")):
             raise HTTPException(401, "Bad secret")
-        update = await request.json()
+        try:
+            update = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Not JSON")
 
         def work():
             try:
@@ -301,16 +307,19 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
         t = tenancy.get(tid)
         if not t or t.status != "active":
             return {"ok": True}
-        update = await request.json()
+        try:
+            update = await request.json()
+        except ValueError:
+            raise HTTPException(400, "Not JSON")
         uid = update.get("update_id")
         if uid is not None and not db.claim_message(f"tg:{tid}:{uid}"):
             return {"ok": True}
 
-        def answer(local_id: str, text: str, lead: dict) -> str:
+        def answer(local_id: str, text: str, lead: dict) -> dict:
             try:
-                return handle_customer(t, f"{t.id}:{local_id}", text, lead, reply_to=None).get("reply") or ""
+                return handle_customer(t, f"{t.id}:{local_id}", text, lead, reply_to=None)
             except (HTTPException, services.ServiceError):
-                return "Thanks for your message! Our team will get back to you shortly."
+                return {"reply": "Thanks for your message! Our team will get back to you shortly."}
 
         def work():
             try:

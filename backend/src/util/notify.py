@@ -12,6 +12,8 @@ import logging
 import os
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Optional
 
 import httpx
@@ -21,6 +23,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 sent_log: list[tuple[str, str]] = []  # (to, text), for local runs and tests
+_quiet: ContextVar[bool] = ContextVar("owner_alerts_off", default=False)
+
+
+@contextmanager
+def owner_alerts_off():
+    """For test chats: the turn runs as usual, but the owner's phone gets nothing."""
+    token = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(token)
 
 
 def _tenant(tenant: "Optional[Tenant]") -> "Tenant":
@@ -144,6 +157,9 @@ def list_templates(tenant: "Optional[Tenant]" = None) -> list[dict]:
 def notify_broker(text: str, tenant: "Optional[Tenant]" = None) -> bool:
     t = _tenant(tenant)
     broker = t.broker_number()
+    if _quiet.get():
+        sent_log.append(("broker (test chat, not sent)", text))
+        return False
     if not broker:
         sent_log.append(("broker", text))
         logger.info("[Broker alert for %s, no broker number set] %s", t.id, text)

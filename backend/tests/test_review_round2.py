@@ -1,0 +1,156 @@
+"""Fixes from the second review of the quick-start work."""
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app_whatsapp import server
+from src import inbox, kapso, missed_calls, office, onboarding, telegram_bots, tenancy
+from src.runner import TurnResult
+from src.util import db, notify
+from tests.test_agent import temp_db  # noqa: F401  (fixture)
+from tests.test_onboarding import PLATFORM, FakeTelegram, kapso_post, setup_shop, tg
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("ADMIN_API_KEY", "platform-secret")
+    monkeypatch.setenv("PUBLIC_URL", "https://agents.example.in")
+    for k in ("KAPSO_API_KEY", "OPENAI_API_KEY", "MISSED_CALL_TEMPLATE"):
+        monkeypatch.delenv(k, raising=False)
+    return TestClient(server.app)
+
+
+@pytest.fixture
+def manager(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_MANAGER_BOT_TOKEN", "999:manager")
+    monkeypatch.setenv("TELEGRAM_MANAGER_BOT_USERNAME", "KushallAgentsBot")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "tg-secret")
+    fake = FakeTelegram()
+    monkeypatch.setattr(telegram_bots.httpx, "post", fake.post)
+    return fake
+
+
+def test_the_setup_test_chat_never_alerts_the_owners_phone(client, temp_db):
+    body, _ = setup_shop(client)
+    notify.sent_log.clear()
+    r = client.post(f"/platform/onboarding/{body['tenant']}/try", headers=PLATFORM, json={"message": "Worst service, I want a refund"})
+    assert r.status_code == 200 and r.json()["needs_human"]
+    assert not any(to != "broker (test chat, not sent)" for to, _ in notify.sent_log)
+    assert inbox.conversations(tenancy.get(body["tenant"])) == []
+
+
+def scan(code, user):
+    return telegram_bots.on_manager_update({"message": {"text": f"/start ob-{code}", "chat": {"id": user, "type": "private"}, "from": {"id": user}}})
+
+
+def made_bot(user, username):
+    return telegram_bots.on_manager_update({"managed_bot": {"user": {"id": user}, "bot": {"id": user + 1000, "username": username}}})
+
+
+def test_the_code_scanned_last_decides_which_business_gets_the_bot(client, temp_db, manager):
+    a, _ = setup_shop(client)
+    b, _ = setup_shop(client, text="Kanak Jewellers\nKarol Bagh, Delhi\nCall 9811099999")
+    code_a = telegram_bots.links(tenancy.get(a["tenant"]))["start"].split("ob-")[1]
+    code_b = telegram_bots.links(tenancy.get(b["tenant"]))["start"].split("ob-")[1]
+    scan(code_b, 42)
+    scan(code_a, 42)
+    assert made_bot(42, "balaji_bot") == a["tenant"]
+    assert not tenancy.get(b["tenant"]).telegram_bot_token
+
+
+def test_someone_else_cannot_reuse_a_code_that_was_scanned(client, temp_db, manager):
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    code = telegram_bots.links(t)["start"].split("ob-")[1]
+    scan(code, 42)
+    scan(code, 66)  # a photo of the QR code, scanned by someone else
+    assert "already used" in manager.calls[-1][2]["text"]
+    assert made_bot(66, "not_theirs_bot") is None
+    # a new code from the setup screen works, and the old one doesn't
+    fresh = telegram_bots.links(t)["start"].split("ob-")[1]
+    assert fresh != code and onboarding.by_telegram_code(code) is None
+    scan(fresh, 42)
+    assert made_bot(42, "balaji_bot") == t.id and onboarding.get(t.id)["telegram_code"] is None
+
+
+def test_typing_a_meta_number_in_platform_takes_it_off_kapso(client, temp_db, monkeypatch):
+    monkeypatch.setenv("KAPSO_API_KEY", "kapso-key")
+    body, _ = setup_shop(client)
+    tenancy.update(body["tenant"], whatsapp_phone_number_id="123456789", whatsapp_provider="kapso")
+    r = client.post(f"/platform/tenants/{body['tenant']}", headers=PLATFORM, json={"whatsapp_phone_number_id": "5556667778", "whatsapp_token": "meta-tok"})
+    t = tenancy.get(body["tenant"])
+    assert r.status_code == 200 and not t.via_kapso and t.wa_token() == "meta-tok" and "graph.facebook.com" in t.wa_api("x")
+    client.post(f"/platform/tenants/{body['tenant']}", headers=PLATFORM, json={"whatsapp_phone_number_id": ""})
+    assert not tenancy.get(body["tenant"]).whatsapp_ready()  # cleared, so a Kapso link can connect a number again
+
+
+@pytest.mark.parametrize("payload, missed", [
+    ({}, True), ({"status": "no-answer"}, True), ({"CallStatus": "in-progress", "DialCallStatus": "no-answer"}, True),
+    ({"CallStatus": "completed"}, False), ({"DIALSTATUS": "ANSWER"}, False), ({"status": "ringing"}, False),
+    ({"event": "call.missed"}, True), ({"status": "BUSY"}, True)])
+def test_missed_or_answered_is_read_from_the_dialled_leg(payload, missed):
+    assert missed_calls.was_missed(payload) is missed
+
+
+def test_kapso_delivery_reports_reach_campaigns_and_the_inbox(client, temp_db, monkeypatch):
+    monkeypatch.setenv("KAPSO_WEBHOOK_SECRET", "wh-secret")
+    seen = []
+    monkeypatch.setattr(server.campaigns, "apply_status", lambda s: seen.append(("campaign", s)))
+    monkeypatch.setattr(inbox, "apply_status", lambda s: seen.append(("inbox", s)))
+    failed = {"message": {"id": "wamid.9", "to": "919800004521", "kapso": {"status": "failed", "statuses": [
+        {"id": "wamid.9", "status": "failed", "errors": [{"code": 131047, "title": "Re-engagement message"}]}]}},
+        "phone_number_id": "123456789"}
+    assert kapso_post(client, failed, event="whatsapp.message.failed", key="st-1").status_code == 200
+    expected = {"id": "wamid.9", "status": "failed", "recipient_id": "919800004521", "errors": [{"code": 131047, "title": "Re-engagement message"}]}
+    assert seen == [("campaign", expected), ("inbox", expected)]
+    assert kapso.statuses("whatsapp.message.received", failed) == []
+
+
+def test_telegram_customers_get_the_product_photos(client, temp_db, monkeypatch):
+    t, _ = tenancy.create("Kanak Jewellers", business_type="jewellery", broker_whatsapp="+919811022334")
+    t = tenancy.update(t.id, telegram_bot_token="55:bot", telegram_bot_username="kanak_bot")
+    fake = FakeTelegram()
+    monkeypatch.setattr(telegram_bots.httpx, "post", fake.post)
+    update = {"message": {"text": "Payal photo?", "chat": {"id": 7, "type": "private"}, "from": {"id": 7, "first_name": "Asha"}}}
+    telegram_bots.on_customer_update(t, update, lambda *a: {"reply": "Here they are", "media": [{"url": "https://x.in/p.jpg", "caption": "Payal 12g"}]})
+    assert fake.calls[-1] == ("55:bot", "sendPhoto", {"chat_id": 7, "photo": "https://x.in/p.jpg", "caption": "Payal 12g"})
+
+    def refuse(url, json=None, **kw):
+        ok = not url.endswith("/sendPhoto")
+        return httpx.Response(200, json={"ok": ok, "result": True, "description": "wrong file"})
+    monkeypatch.setattr(telegram_bots.httpx, "post", refuse)
+    notify.sent_log.clear()
+    telegram_bots.on_customer_update(t, update, lambda *a: {"reply": "Here", "media": [{"url": "https://x.in/p.jpg", "caption": "Payal 12g"}]})
+    assert "Payal 12g" in notify.sent_log[-1][1] and "@kanak_bot" in notify.sent_log[-1][1]
+
+
+def test_an_owners_yes_with_no_reply_text_still_confirms(client, temp_db, monkeypatch):
+    t, _ = tenancy.create("Singh Properties", business_type="real_estate", broker_whatsapp="+919811022334")
+    db.add_approval("EF56", f"{t.id}:web-1", "Site visit", t.id)
+    monkeypatch.setattr(server, "graph", lambda: None)
+    monkeypatch.setattr(server, "resume", lambda *a, **kw: TurnResult(reply=None))
+    notify.sent_log.clear()
+    server.route_inbound(t.id, "919811022334", "YES EF56", None)
+    assert notify.sent_log[-1] == ("919811022334", "Confirmed. Please tell the customer yourself.")
+
+
+def test_construction_replies_show_on_the_reception_desk(client, temp_db):
+    t, _ = tenancy.create("Mehta Cement", business_type="construction")
+    t = tenancy.update(t.id, whatsapp_phone_number_id="4445556667", whatsapp_token="tok")
+    server.handle_customer(t, f"{t.id}:web-1", "Cement rate?", {}, reply_to=None)
+    desk = next(d for d in office.view(t)["desks"] if d["key"] == "reception")
+    assert desk["today"] == 1  # it asked for details, so it also waits for the owner
+
+
+def test_a_telegram_reply_that_may_have_gone_out_is_not_sent_twice(client, temp_db, monkeypatch):
+    t, _ = tenancy.create("Kanak Jewellers", business_type="jewellery")
+    t = tenancy.update(t.id, telegram_bot_token="55:bot")
+
+    def down(*a, **kw):
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(telegram_bots.httpx, "post", down)
+    inbox.add(t, f"{t.id}:tg-88", "Where is my order?", {"name": "Asha"}, "Order", "x")
+    chat = inbox.conversations(t)[0]
+    assert inbox.reply(t, chat["thread_id"], chat["last_id"], "Coming today")["outcome"] == "check"
+    again = inbox.conversations(t)[0]
+    assert not again["can_reply"] and "may already have reached them" in again["blocked"]

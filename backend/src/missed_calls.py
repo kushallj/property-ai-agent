@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -30,8 +31,9 @@ from src.util.notify import notify_broker, send_template, send_whatsapp
 logger = logging.getLogger(__name__)
 PHONE_FIELDS = ("caller", "from", "From", "CallFrom", "caller_number", "callerNumber", "customer_number", "customerNumber",
                 "msisdn", "phone", "mobile", "caller_id", "CallerId", "source_number", "cli")
-STATUS_FIELDS = ("status", "Status", "call_status", "CallStatus", "DialCallStatus", "callStatus", "event", "type")
-ANSWERED = ("answered", "completed", "connected", "in-progress", "inprogress", "success")
+# The dialled leg's status says more than the whole call's: "CallStatus=completed, DialCallStatus=no-answer" was missed
+STATUS_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status", "status", "Status", "call_status", "CallStatus", "callStatus", "event")
+MISSED = re.compile(r"(?i)no[\s_-]?answer|not[\s_-]?answered|unanswered|missed|busy|failed|cancel+ed|rejected|declined|abandon")
 
 
 def _key() -> bytes:
@@ -60,8 +62,10 @@ def caller_from(payload: dict) -> Optional[str]:
 
 
 def was_missed(payload: dict) -> bool:
-    status = next((str(payload[f]).lower() for f in STATUS_FIELDS if payload.get(f)), "")
-    return not any(a == status or status.startswith(a) for a in ANSWERED)
+    """A missed-call number sends no status at all, so no status means missed. Any other status (answered, ringing,
+    in-progress) means the call isn't a missed one, so the caller isn't sent "sorry we missed you" by mistake."""
+    statuses = [str(payload[f]) for f in STATUS_FIELDS if payload.get(f)]
+    return not statuses or any(MISSED.search(s) for s in statuses)
 
 
 def _in_window(tenant_id: str, phone: str, now: datetime) -> bool:

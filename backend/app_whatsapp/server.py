@@ -47,7 +47,7 @@ from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
-from src.util import db, memory
+from src.util import db, memory, notify
 from src.util.notify import list_templates, notify_broker, send_whatsapp, send_whatsapp_image
 
 load_dotenv()
@@ -169,7 +169,15 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     """Run one turn for one broker; message the customer and, if needed, ask the broker for approval.
 
     Fraud, complaints, money disputes and requests for a person skip the assistant: someone from the business answers.
+    A test chat from the dashboard or the setup page runs the same way, but never alerts the owner's phone.
     """
+    if inbox.is_test(thread_id):
+        with notify.owner_alerts_off():
+            return _handle_customer(t, thread_id, text, lead, reply_to, message_id)
+    return _handle_customer(t, thread_id, text, lead, reply_to, message_id)
+
+
+def _handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], message_id: str = "") -> dict:
     if urgent := triage.route(text):
         return _hand_to_person(t, thread_id, text, lead, reply_to, urgent)
     answer = business.lookup(t.id, text)
@@ -217,6 +225,8 @@ def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
         reply = answer or "Please share the material, site city, quantity and date needed for a team quote."
         if reply_to:
             send_whatsapp(reply_to, reply, t)
+        trace.save(t.id, thread_id, "material_rates", [{"step": "reply", "outcome": "rate" if answer else "asked_for_details",
+                   "why": "A published rate matched" if answer else "No published rate for this"}], 0, "none")
         return {"reply": reply, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": not answer}
     usage = db.get_usage(t.id)
@@ -391,7 +401,9 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
                 return
             approve = m.group(1).lower() in ("yes", "haan")
             out = handle_decision(t, m.group(2), approve, m.group(3).strip())
-            said = f"Customer told: {out['reply'][:300]}" if out["customer_told"] else f"Please tell the customer yourself: {out['reply'][:300]}"
+            told = (out.get("reply") or "")[:300]
+            said = (f"Customer told: {told}" if out["customer_told"] else f"Please tell the customer yourself: {told}") if told else \
+                ("The customer was told." if out["customer_told"] else "Please tell the customer yourself.")
             send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. {said}", t)
             return
         phone = _digits(sender)
@@ -872,7 +884,11 @@ def platform_tenant(tenant_id: str):
 @platform.post("/tenants/{tenant_id}")
 def platform_update_tenant(tenant_id: str, body: TenantUpdate):
     try:
-        return tenancy.summary(tenancy.update(tenant_id, **body.model_dump(exclude_none=True)))
+        fields = body.model_dump(exclude_none=True)
+        if "whatsapp_phone_number_id" in fields or "whatsapp_token" in fields:
+            # A number or token typed here is Meta's own; an empty number id disconnects WhatsApp so a Kapso link can be used again
+            fields["whatsapp_provider"] = "meta"
+        return tenancy.summary(tenancy.update(tenant_id, **fields))
     except KeyError:
         raise HTTPException(404, "No such broker")
     except ValueError as exc:
