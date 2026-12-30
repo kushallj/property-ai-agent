@@ -231,7 +231,7 @@
     set('s-profile', true, false);
     set('s-whatsapp', done.whatsapp, true);
     set('s-telegram', done.telegram, true);
-    set('s-test', done.test, true);
+    set('s-test', done.test && !(r.next === 'test' && !r.live), true);  // one more try stores a step that was missed
     set('s-live', r.live, r.live);
     if (done.whatsapp) $('waQr').hidden = true;
     if (done.telegram) $('tgQr').hidden = true;
