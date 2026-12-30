@@ -35,9 +35,11 @@ API = "https://api.telegram.org"
 
 
 class TelegramError(Exception):
-    def __init__(self, detail: str, status: int = 502):
+    """status 400: Telegram answered and sent nothing. 502: unclear whether it went through.
+    retry_after: seconds to wait before trying again, when Telegram was down or busy (None when a retry won't help)."""
+    def __init__(self, detail: str, status: int = 502, retry_after: Optional[float] = None):
         super().__init__(detail)
-        self.detail, self.status = detail, status
+        self.detail, self.status, self.retry_after = detail, status, retry_after
 
 
 def enabled() -> bool:
@@ -53,7 +55,7 @@ def call(token: str, method: str, body: Optional[dict] = None) -> Any:
         r = httpx.post(f"{os.getenv('TELEGRAM_API_URL', API)}/bot{token}/{method}", json=body or {}, timeout=20)
     except httpx.HTTPError as exc:
         logger.error("Telegram %s failed: %s", method, type(exc).__name__)
-        raise TelegramError("Couldn't reach Telegram. Please try again.")
+        raise TelegramError("Couldn't reach Telegram. Please try again.", 502, retry_after=RETRY_SECONDS)
     try:
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except ValueError:
@@ -61,9 +63,13 @@ def call(token: str, method: str, body: Optional[dict] = None) -> Any:
     if not isinstance(data, dict) or not data.get("ok"):
         data = data if isinstance(data, dict) else {}
         logger.error("Telegram %s refused: %s", method, str(data.get("description"))[:200])
-        # Telegram down, busy or behind a broken proxy is worth trying again; a plain refusal isn't
-        busy = r.status_code >= 500 or r.status_code == 429 or not data
-        raise TelegramError(f"Telegram refused it: {data.get('description') or r.status_code}", 502 if busy else 400)
+        detail = f"Telegram refused it: {data.get('description') or r.status_code}"
+        if r.status_code == 429:  # busy: nothing was sent; it says how long to wait
+            wait = (data.get("parameters") or {}).get("retry_after")
+            raise TelegramError(detail, 400, retry_after=min(float(wait), 15) if isinstance(wait, (int, float)) else RETRY_SECONDS)
+        if r.status_code >= 500:  # down or a gateway error: it may or may not have gone through
+            raise TelegramError(detail, 502, retry_after=RETRY_SECONDS)
+        raise TelegramError(detail, 400)
     return data.get("result")
 
 
@@ -186,9 +192,9 @@ def on_manager_update(update: dict) -> Optional[str]:
                 _connect(tid, bot, user.get("id"))
                 return tid
             except TelegramError as exc:
-                unreachable = exc.status == 502  # couldn't reach Telegram; a refusal won't change on a retry
+                unreachable = exc.retry_after is not None  # Telegram down or busy; a refusal won't change on a retry
                 if unreachable and attempt == 1:
-                    time.sleep(RETRY_SECONDS)
+                    time.sleep(exc.retry_after)
                     continue
                 logger.error("Couldn't connect the new bot for %s: %s", tid, exc.detail)
             except Exception:

@@ -447,12 +447,14 @@ def progress(tenant_id: str) -> dict:
     if not row:
         raise KeyError(tenant_id)
     steps = json.loads(row["steps"] or "{}")
+    t = tenancy.get(tenant_id)
+    if t and t.telegram_bot_token and "telegram" not in steps:  # connected, but the step couldn't be ticked at the time
+        steps["telegram"] = row["live_at"] or row["started_at"]
     started = datetime.fromisoformat(row["started_at"])
     end = datetime.fromisoformat(row["live_at"]) if row["live_at"] else now_ist()
     nxt = next((s for s in STEPS if s not in steps and s not in OPTIONAL and s != "live"), None)
     if nxt == "whatsapp" and "telegram" in steps:
         nxt = "test" if "test" not in steps else None
-    t = tenancy.get(tenant_id)
     return {"tenant": tenant_id, "steps": [{"step": s, "done_at": steps.get(s), "optional": s in OPTIONAL} for s in STEPS],
             "next": nxt, "live": bool(row["live_at"]), "started_at": row["started_at"], "live_at": row["live_at"],
             "seconds": max(0, int((end - started).total_seconds())), "language": row["language"] or "en",

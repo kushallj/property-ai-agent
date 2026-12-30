@@ -319,3 +319,22 @@ def test_telegram_busy_or_down_is_retried(client, temp_db, manager, monkeypatch)
         return real(url, json=json, **kw)
     monkeypatch.setattr(telegram_bots.httpx, "post", busy)
     assert made_bot(42, "balaji_bot") == t.id
+
+
+def test_a_rate_limited_dashboard_reply_on_telegram_is_failed_not_in_doubt(client, temp_db, monkeypatch):
+    t, _ = tenancy.create("Kanak Jewellers", business_type="jewellery")
+    t = tenancy.update(t.id, telegram_bot_token="55:bot")
+    monkeypatch.setattr(telegram_bots.httpx, "post", lambda url, json=None, **kw: httpx.Response(
+        429, json={"ok": False, "error_code": 429, "description": "Too Many Requests", "parameters": {"retry_after": 5}}))
+    assert telegram_bots.deliver(t, "88", "Hi") == ("failed", "Telegram refused the reply. Nothing was sent.")
+    monkeypatch.setattr(telegram_bots.httpx, "post", lambda url, json=None, **kw: httpx.Response(404, text="<html>not found</html>"))
+    with pytest.raises(telegram_bots.TelegramError) as err:
+        telegram_bots.call("55:bot", "getMe")
+    assert err.value.status == 400 and err.value.retry_after is None
+
+
+def test_progress_shows_telegram_done_once_the_bot_is_saved(client, temp_db):
+    body, _ = setup_shop(client)
+    tenancy.update(body["tenant"], telegram_bot_token="55:bot")
+    step = next(s for s in onboarding.progress(body["tenant"])["steps"] if s["step"] == "telegram")
+    assert step["done_at"]
