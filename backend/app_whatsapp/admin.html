@@ -51,6 +51,12 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
 .ph .btns{display:flex;gap:4px;flex-wrap:wrap}.ph button{padding:4px 8px;font-size:12px}
 .bubble img{display:block;max-width:220px;border-radius:8px;margin-top:6px}
 [hidden]{display:none!important}
+#payStats{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+#desk h3{font-size:15px;margin:8px 0 0}
+#desk details{border-top:1px solid var(--line);padding-top:12px}#desk summary{cursor:pointer;font-weight:600;min-height:32px}#desk details[open]>*+*{margin-top:12px}
+#desk .talk{border-top:1px solid var(--line);padding:14px 0;display:grid;gap:10px}
+#desk .talk blockquote{margin:0;padding:8px 12px;background:var(--bg);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.pill.now{background:var(--bad-soft);color:var(--bad)}.pill.today{background:var(--warn-soft);color:var(--warn)}.pill.soon{background:var(--bg);color:var(--muted)}
 #desk{gap:16px;border-top:4px solid var(--brand);min-width:0}
 #desk nav{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
 #desk nav button{background:transparent;color:var(--muted)}
@@ -88,9 +94,47 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
   <div id="app" hidden style="display:grid;gap:16px">
     <div class="card" id="desk">
       <nav aria-label="Business tools">
+        <button data-panel="today">Today</button><button data-panel="messages">Messages <span class="pill" id="msgCount" hidden></span></button>
+        <button data-panel="leads">Leads</button><button data-panel="payments">Payments</button>
         <button data-panel="catalogue">Catalogue</button><button data-panel="research">Find prospects</button>
         <button data-panel="instagram">Instagram</button><button data-panel="answers">Saved replies</button>
       </nav>
+      <section id="today" hidden>
+        <div class="row" style="justify-content:space-between"><h2>Today</h2><button class="ghost" id="todayRefresh">Refresh</button></div>
+        <div id="todayWaiting"></div>
+        <h3>Yesterday</h3><div class="stats" id="todayNumbers"></div>
+        <div id="todayAgree"></div>
+      </section>
+      <section id="messages" hidden>
+        <div class="row" style="justify-content:space-between"><h2>Messages that need you</h2><button class="ghost" id="msgRefresh">Refresh</button></div>
+        <p class="muted">Fraud, complaints and money disputes skip the assistant and come here first. So does anything it couldn't answer.</p>
+        <div id="msgRows"></div>
+      </section>
+      <section id="leads" hidden>
+        <div class="row" style="justify-content:space-between"><h2>Leads, best first</h2><button class="ghost" id="leadRefresh">Refresh</button></div>
+        <p class="muted" id="leadLearning"></p>
+        <div id="approvalRows"></div><div id="leadRows"></div>
+      </section>
+      <section id="payments" hidden>
+        <div class="row" style="justify-content:space-between"><h2>Payments</h2><button class="ghost" id="payRefresh">Refresh</button></div>
+        <p class="muted">Nothing is sent from here. You check each reminder and send it from your own WhatsApp.</p>
+        <div class="stats" id="payStats"></div>
+        <div id="payRows"></div>
+        <div id="creditRows"></div>
+        <details><summary>Add invoices</summary>
+          <form id="invoiceForm"><div class="row"><label>Customer<input name="customer" required maxlength="120"></label><label>Invoice number<input name="number" required maxlength="40"></label></div>
+          <div class="row"><label>WhatsApp number<input name="phone" maxlength="20" inputmode="tel"></label><label>Amount in ₹<input name="amount" required inputmode="decimal"></label>
+          <label>Invoice date<input name="issued" type="date" required></label><label>Due date<input name="due" type="date" required></label></div>
+          <div><button>Add invoice</button></div></form>
+          <div class="row"><label>Or upload a CSV from Tally, Busy or Excel<input type="file" id="invoiceFile" accept=".csv,text/csv"></label><button class="ghost" id="invoiceUpload">Upload invoices</button></div>
+        </details>
+        <details><summary>Match a bank statement</summary>
+          <div class="row"><label>Statement (CSV)<input type="file" id="bankFile" accept=".csv,text/csv"></label><button class="ghost" id="bankUpload">Find payments</button></div>
+        </details>
+        <details><summary>How customers pay you</summary>
+          <form id="howForm"><label>Added to every reminder, exactly as written<textarea name="how_to_pay" maxlength="400" placeholder="UPI: yourshop@bank, or HDFC account 1234…, IFSC HDFC0001234"></textarea></label><div><button>Save payment details</button></div></form>
+        </details>
+      </section>
       <section id="catalogue" hidden>
         <div class="row" style="justify-content:space-between"><h2 id="catalogueTitle">Edit catalogue</h2>
           <div class="controls"><select id="speechLocale" aria-label="Voice language"><option value="en-IN">English (India)</option><option value="hi-IN">हिन्दी</option></select>
@@ -132,6 +176,11 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
         <form id="answerForm"><label>Common question<input name="question" required maxlength="160" placeholder="What are your opening hours?"></label>
         <label>Answer for all customers<textarea name="answer" required maxlength="600"></textarea></label>
         <div><button>Approve reply</button></div></form><div id="answerRows"></div>
+        <details><summary>Learn from past chats</summary>
+          <p class="muted">In WhatsApp, open a chat and choose Export chat without media. Names, numbers and prices are left out, and nothing is used until you approve it.</p>
+          <div class="row"><label>Chat export (.txt) or question and answer list (.csv)<input type="file" id="chatFile" accept=".txt,.csv"></label>
+          <label id="chatUsLabel" hidden>Which name is your business?<select id="chatUs"></select></label><button class="ghost" id="chatLearn">Find answers</button></div>
+        </details>
       </section>
       <output id="ownerStatus" role="status" hidden></output>
     </div>
@@ -144,7 +193,7 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
 
     <div class="card" id="kCard" hidden>
       <h2>Price list</h2>
-      <p class="muted small" style="margin:0">Upload a CSV with one product per row, e.g. <code>item,price,moq</code>. Columns named cost, margin or supplier are never shown to customers. Uploading again replaces the list.</p>
+      <p class="muted small" style="margin:0">Upload a CSV with one product per row, e.g. <code>item,price,moq</code> (jewellery shops: <code>item,price,category,description</code>). Columns named cost, margin or supplier are never shown to customers. Uploading again replaces the list.</p>
       <div class="row"><label for="kFile">Price list (CSV)<input id="kFile" type="file" accept=".csv,text/csv"></label><button id="kUpload">Upload</button></div>
       <div id="kMsg"></div>
     </div>
@@ -193,6 +242,7 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}.table
       <div class="sample" id="tplBody" hidden></div>
       <label for="cParams">Variables, one per line for {{1}}, {{2}}… Use column names in braces, with an optional fallback after |
         <textarea id="cParams" placeholder="{first_name}&#10;{locality|Pune}&#10;Aurum Greens"></textarea></label>
+      <label for="cConsent">How did these people agree to hear from you? Not needed if your file has a consent column.<input id="cConsent" maxlength="250" placeholder="Ticked the WhatsApp box on our site visit form"></label>
       <label for="cImage">Header image URL (only if the template has an image header)<input id="cImage" placeholder="https://…/brochure.jpg"></label>
       <div><button id="check">Check list</button></div>
       <div id="draft" hidden class="card" style="padding:12px"></div>
@@ -240,12 +290,15 @@ let ME = {}, chatId = 'dash-' + Math.random().toString(36).slice(2, 8);
 async function loadAll() {
   ME = await api('/me');
   openDesk(ME);
-  const garments = ME.business_type === 'garments';
+  const garments = ME.business_type === 'garments', jewellery = ME.business_type === 'jewellery';
+  const shop = garments || jewellery;
   $('#title').textContent = ME.name || 'Business Dashboard';
-  $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = $('#yCard').hidden = !garments;
+  $('#kCard').hidden = $('#tCard').hidden = $('#pCard').hidden = !shop;
+  $('#yCard').hidden = !garments;
   $('#chatText').placeholder = ME.business_type === 'construction' ? 'JSW Coloron' :
+    jewellery ? 'Peacock ring ka price kya hai?' :
     garments ? 'Cotton kurti ka rate kya hai?' : '3BHK in Whitefield, budget 1.5 to 1.8 Cr';
-  loadTraces(); if (garments) { loadTasks(); loadPhotos(); loadKyc(); }
+  loadTraces(); if (shop) { loadTasks(); loadPhotos(); } if (garments) loadKyc();
   const data = await api('/campaigns');
   $('#limits').textContent = `${data.firm || ''} · Daily limit ${data.daily_limit} people · sending ${data.sending_hours}`;
   renderList(data.campaigns);
@@ -278,19 +331,23 @@ $('#cFile').onchange = async e => {
 $('#check').onclick = async () => {
   const template = templates.length ? templates[+$('#cTemplate').value]?.name : $('#cTemplateText').value.trim();
   if (!csvText || !template) return showDraft('<div class="msg bad">Choose a CSV file and a template first.</div>');
+  const consentColumn = /consent|opt.?in|agreed|permission/i.test(csvText.split(/\r?\n/)[0]);
+  if (!consentColumn && !$('#cConsent').value.trim()) return showDraft('<div class="msg bad">Write how these people agreed to hear from you. It is kept as your record if someone complains.</div>');
   try {
     const res = await api('/campaigns', {method: 'POST', body: JSON.stringify({
       name: $('#cName').value.trim() || fileName, template_name: template, language: $('#cLang').value.trim() || 'en',
       params: $('#cParams').value.split('\n').map(s => s.trim()).filter(Boolean), csv: csvText,
-      header_image_url: $('#cImage').value.trim() || null, source_file: fileName})});
+      header_image_url: $('#cImage').value.trim() || null, source_file: fileName,
+      template_text: templates.length ? templates[+$('#cTemplate').value]?.body || '' : '', consent_note: $('#cConsent').value.trim()})});
     draftId = res.id; const c = res.counts;
     showDraft(`<h2>Ready to send to ${c.queued} people</h2>
-      <div class="stats">${[['Rows', c.rows], ['Will receive', c.queued], ['Duplicates merged', c.duplicates], ['Invalid numbers', c.invalid_phone], ['Already opted out', c.opted_out], ['Missing variables', c.missing_values]].map(([k, v]) => `<div class="stat"><span class="small muted">${k}</span><b>${v}</b></div>`).join('')}</div>
+      <div class="stats">${[['Rows', c.rows], ['Will receive', c.queued], ['Duplicates merged', c.duplicates], ['Invalid numbers', c.invalid_phone], ['Already opted out', c.opted_out], ['No clear consent', res.no_consent], ['Missing variables', c.missing_values]].map(([k, v]) => `<div class="stat"><span class="small muted">${k}</span><b>${v}</b></div>`).join('')}</div>
       ${res.samples.map(s => `<div class="sample"><b>${esc(s.name || s.phone)}</b> ${esc(s.phone)}<br>${s.variables.map((v, i) => `{{${i+1}}} = ${esc(v)}`).join(' · ')}</div>`).join('')}
       ${res.problems.length ? `<ul class="problems">${res.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+      ${res.wording.findings.map(f => `<div class="msg ${f.severity === 'block' ? 'bad' : ''}"><b>${esc(f.title)}${f.excerpt ? ': “' + esc(f.excerpt) + '”' : ''}</b><br>${esc(f.fix)}</div>`).join('')}
       <div class="row"><label for="testPhone">Send a test to your own number first<input id="testPhone" placeholder="98xxxxxxxx"></label><button class="ghost" id="testBtn">Send test</button></div>
       <div id="testMsg"></div>
-      <div class="row"><button id="startBtn" ${c.queued ? '' : 'disabled'}>Start campaign</button><button class="ghost" id="discardBtn">Discard draft</button></div>`);
+      <div class="row"><button id="startBtn" ${c.queued && res.wording.verdict !== 'block' ? '' : 'disabled'}>Start campaign</button><button class="ghost" id="discardBtn">Discard draft</button></div>`);
     $('#testBtn').onclick = async () => { try { const t = await api(`/campaigns/${draftId}/test`, {method: 'POST', body: JSON.stringify({phone: $('#testPhone').value})});
       $('#testMsg').innerHTML = t.ok ? `<div class="msg ok">Test sent${String(t.message_id).startsWith('sim-') ? ' (simulated: WhatsApp is not connected yet)' : ''}. Check the phone.</div>` : `<div class="msg bad">Meta refused it: ${esc(t.error_code)} ${esc(t.error)}</div>`; }
       catch (e) { $('#testMsg').innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; } };
@@ -337,7 +394,7 @@ $('#chatSend').onclick = async () => {
     const b = bubble(r.reply || '(no reply)', false, tags.join(' · '));
     (r.media || []).forEach(m => { const i = document.createElement('img'); i.src = m.url; i.alt = m.caption; b.insertBefore(i, b.querySelector('.tag')); });
   } catch (e) { wait.remove(); bubble(e.message, false, 'Error'); }
-  $('#chatSend').disabled = false; loadTraces(); if (ME.business_type === 'garments') loadTasks();
+  $('#chatSend').disabled = false; loadTraces(); if (['garments', 'jewellery'].includes(ME.business_type)) loadTasks();
 };
 $('#chatText').onkeydown = e => { if (e.key === 'Enter') $('#chatSend').click(); };
 $('#chatNew').onclick = () => { chatId = 'dash-' + Math.random().toString(36).slice(2, 8); $('#chatLog').innerHTML = ''; };
@@ -446,6 +503,7 @@ $('#pFile').onchange = async () => {
 $('#optAdd').onclick = async () => { try { await api('/opt-outs', {method: 'POST', body: JSON.stringify({phone: $('#optPhone').value})}); $('#optPhone').value = ''; loadAll(); } catch (e) { alert(e.message); } };
 setInterval(() => { if (!$('#app').hidden) api('/campaigns').then(d => renderList(d.campaigns)).catch(() => {}); }, 10000);
 </script>
+<script src="/desk.js"></script>
 <script src="/owner.js"></script>
 <script>if (KEY) $('#connect').click();</script>
 </body>

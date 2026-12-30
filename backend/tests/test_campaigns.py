@@ -8,7 +8,7 @@ from app_whatsapp import server
 from src import campaigns
 from src.graph import create_graph
 from src.util import db, memory, notify
-from src.util.india import IST
+from src.util.india import IST, now_ist
 from tests.test_agent import ScriptedModel, temp_db  # noqa: F401  (fixture)
 
 NOON = datetime(2026, 12, 8, 12, 0, tzinfo=IST)
@@ -154,7 +154,7 @@ def test_stop_opts_out_and_blocks_future_campaigns():
 def test_reply_to_campaign_reaches_agent_with_campaign_as_source(monkeypatch):
     cid = make()["id"]
     campaigns.set_status(cid, "running")
-    campaigns.tick(NOON, FakeSender(), no_sleep)
+    campaigns.tick(now_ist().replace(hour=12), FakeSender(), no_sleep)  # a reply counts for 7 days, so not a fixed date
     model = ScriptedModel(replies=[AIMessage(content="Great to hear, Rohan! Shall I share 3 options in Whitefield?")], extractions=[])
     monkeypatch.setattr(server, "_graph", create_graph(llm=model))
     TestClient(server.app).post("/webhook", json=wa_message("919800004521", "Interested", "m3"))

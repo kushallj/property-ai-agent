@@ -62,7 +62,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
       <div class="row">
         <label for="fAi">AI replies per month (plan limit)<input id="fAi" type="number" min="0" value="300"></label>
         <label for="fDaily">Campaign messages per day (their WhatsApp limit)<input id="fDaily" type="number" min="0" value="250"></label>
-        <label for="fType" style="max-width:220px">Business<select id="fType"><option value="real_estate">Real estate broker</option><option value="garments">Garments and fabric</option><option value="construction">Construction materials</option></select></label>
+        <label for="fType" style="max-width:220px">Business<select id="fType"><option value="real_estate">Real estate broker</option><option value="garments">Garments and fabric</option><option value="construction">Construction materials</option><option value="jewellery">Jewellery and gifting (retail)</option></select></label>
         <label class="check" for="fSample"><input id="fSample" type="checkbox"> Start with sample listings (for a trial)</label>
       </div>
       <details>
@@ -129,7 +129,7 @@ async function load() {
   $('#totals').textContent = `${list.length} brokers · ${active} active · ${ai} AI replies this month`;
   $('#rows').innerHTML = list.map(t => {
     const used = t.usage_this_month.ai_turns, lim = t.ai_monthly_limit || 0, pct = lim ? Math.min(100, used / lim * 100) : 0;
-    return `<tr><td><b>${esc(t.name)}</b><div class="muted small">${t.business_type === 'garments' ? 'Garments · ' : ''}${esc(t.id)}${t.broker_whatsapp ? ' · ' + esc(t.broker_whatsapp) : ''}</div></td>
+    return `<tr><td><b>${esc(t.name)}</b><div class="muted small">${t.business_type === 'garments' ? 'Garments · ' : t.business_type === 'jewellery' ? 'Jewellery · ' : ''}${esc(t.id)}${t.broker_whatsapp ? ' · ' + esc(t.broker_whatsapp) : ''}</div></td>
       <td><span class="pill ${t.status === 'paused' ? 'paused' : ''}">${esc(t.status)}</span></td>
       <td>${t.whatsapp_connected ? '<span class="pill">connected</span>' : '<span class="pill off">not yet</span>'}</td>
       <td>${used}${lim ? ' / ' + lim : ' (no limit)'}${lim ? `<div class="bar ${pct >= 100 ? 'full' : ''}"><i style="width:${pct}%"></i></div>` : ''}</td>

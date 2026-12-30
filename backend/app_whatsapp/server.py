@@ -10,7 +10,7 @@ Who is who:
   - Incoming WhatsApp messages are routed to a broker by the business number they were sent to.
 
 Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /approvals, /campaigns,
-/opt-outs, /listings, /routines, /me.  Platform endpoints: /platform/tenants...
+/opt-outs, /listings, /routines, /me, /today, /messages, /payments.  Platform endpoints: /platform/tenants...
 Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
 """
 import asyncio
@@ -38,8 +38,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import business, campaigns, services, tenancy, trace
+from src import backup, business, campaigns, inbox, lead_fit, services, tenancy, trace, triage
 from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
+from app_whatsapp.desk import desk_routes
 from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
@@ -163,7 +164,12 @@ LIMIT_REPLY = "Thanks for your message! Our team will get back to you shortly."
 
 
 def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], message_id: str = "") -> dict:
-    """Run one turn for one broker; message the customer and, if needed, ask the broker for approval."""
+    """Run one turn for one broker; message the customer and, if needed, ask the broker for approval.
+
+    Fraud, complaints, money disputes and requests for a person skip the assistant: someone from the business answers.
+    """
+    if urgent := triage.route(text):
+        return _hand_to_person(t, thread_id, text, lead, reply_to, urgent)
     answer = business.lookup(t.id, text)
     if answer:
         if reply_to:
@@ -171,11 +177,33 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
         return {"reply": answer, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": False, "cached": True}
     result = _customer_turn(t, thread_id, text, lead, reply_to, message_id)
+    if result.get("needs_human") or result.get("limit_reached"):
+        _queue(t, thread_id, text, lead, "The assistant wasn't sure", "It didn't have the answer, so it asked you." if result.get("needs_human")
+               else "Your monthly AI reply limit is used up.")
     try:
         business.learn(t.id, text, result)
     except sqlite3.Error:
         logger.exception("Could not save a suggested FAQ")
     return result
+
+
+def _queue(t: Tenant, thread_id: str, text: str, lead: dict, topic: str, why: str, urgent: bool = False) -> None:
+    try:
+        inbox.add(t, thread_id, text, lead, topic, why, urgent)
+    except sqlite3.Error:  # the owner was also alerted on WhatsApp; the customer must still get a reply
+        logger.exception("Could not queue a message for %s", t.id)
+
+
+def _hand_to_person(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], urgent: triage.Route) -> dict:
+    reply = triage.holding_reply(urgent.topic, text, t.name, already_held=inbox.held(t.id, thread_id))
+    _queue(t, thread_id, text, lead, urgent.topic, urgent.why, urgent=True)
+    trace.save(t.id, thread_id, "triage", [{"step": "triage", "outcome": "handed_over", "why": urgent.topic}], 0, "rules")
+    if reply_to:
+        send_whatsapp(reply_to, reply, t)
+    who = f"{lead.get('name') or ''} {lead.get('phone') or ''}".strip() or "a customer"
+    notify_broker(f"{urgent.topic}: please answer {who} yourself.\n{triage.mask(text)[:300]}", t)
+    return {"reply": reply, "approval_code": None, "lead_score": {}, "approval_summary": None,
+            "criteria": {}, "lead": lead, "matches": [], "needs_human": True}
 
 
 def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
@@ -200,7 +228,8 @@ def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
     if t.uses_services:
         db.add_usage(t.id, "ai_turns")
         started = time.monotonic()
-        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8))
+        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8),
+                          trade=t.business_type)
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
                    "sources": tr.get("sources", [])}], round((time.monotonic() - started) * 1000), os.getenv("SVC_LLM_MODEL", "services"))
@@ -289,6 +318,7 @@ async def receive(request: Request, background: BackgroundTasks):
             value = change.get("value", {})
             for status in value.get("statuses", []):  # delivery receipts for messages we sent
                 campaigns.apply_status(status)
+                inbox.apply_status(status)
             if not value.get("messages"):
                 continue
             t = tenancy.by_phone_number_id((value.get("metadata") or {}).get("phone_number_id"))
@@ -345,7 +375,7 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         if broker and _digits(sender) == broker:
             m = re.match(r"\s*(yes|no|haan|nahi)\s+([0-9a-f]{4})\b\s*(.*)", text, re.I | re.S)
             if not m and services.enabled():
-                send_whatsapp(sender, services.turn("owner", t.id, f"wa:{broker}", text, message_id or secrets.token_hex(8))["text"], t)
+                send_whatsapp(sender, services.turn("owner", t.id, f"wa:{broker}", text, message_id or secrets.token_hex(8), trade=t.business_type)["text"], t)
                 return
             if not m:
                 send_whatsapp(sender, "To approve a visit reply YES <code>, to decline reply NO <code> <reason>.", t)
@@ -355,17 +385,20 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
             send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. Customer told: {out['reply'][:300]}", t)
             return
         phone = _digits(sender)
+        thread_id, lead = _thread(t, f"wa-{phone}"), {"phone": "+" + phone, "source": "WhatsApp"}
+        if profile_name:
+            lead["name"] = profile_name
+        inbox.seen(t.id, phone)
         check = campaigns.on_inbound(phone, text, t.id)
         if check["action"] == "opted_out":
+            if urgent := triage.route(text):  # "Worst service, stop messaging me" is a complaint too
+                _queue(t, thread_id, text, lead, urgent.topic, urgent.why, urgent=True)
+                notify_broker(f"{urgent.topic}, and they asked for no more messages: +{phone}\n{triage.mask(text)[:300]}", t)
             send_whatsapp(sender, f"Done. You won't get offers from {t.name} on WhatsApp any more. Reply START if you change your mind.", t)
             return
         if check["action"] == "opted_in":
             send_whatsapp(sender, f"Welcome back! You'll get property updates from {t.name} again. Reply STOP any time.", t)
             return
-        lead = {"phone": "+" + phone, "source": "WhatsApp"}
-        if profile_name:
-            lead["name"] = profile_name
-        thread_id = _thread(t, f"wa-{phone}")
         if check["action"] == "campaign_reply":
             lead["source"] = f"Campaign: {check['campaign']}"
             memory.add_notes(thread_id, [f"Replied to the '{check['campaign']}' WhatsApp campaign"], by="agent")
@@ -374,14 +407,24 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         logger.error("Service error for %s: %s", t.id, exc.detail)
         send_whatsapp(sender, exc.detail if exc.status == 400 else LIMIT_REPLY, t)
         if _digits(sender) != _digits(t.broker_number()):
+            _unanswered(t, sender, text, profile_name)
             notify_broker(f"A customer message needs you: {sender}\n{text[:300]}", t)
     except HTTPException as exc:
         logger.error("Customer message for %s failed: %s", t.id, exc.detail)
         send_whatsapp(sender, LIMIT_REPLY, t)  # customers never see configuration errors
+        _unanswered(t, sender, text, profile_name)
     except Exception:
         logger.exception("Failed to handle message for %s from %s", t.id, sender)
         send_whatsapp(sender, LIMIT_REPLY, t)  # never leave a customer in silence
+        _unanswered(t, sender, text, profile_name)
         notify_broker(f"The assistant couldn't answer {sender}. Please reply yourself:\n{text[:300]}", t)
+
+
+def _unanswered(t: Tenant, sender: str, text: str, profile_name: Optional[str]) -> None:
+    phone = _digits(sender)
+    if phone != _digits(t.broker_number()):
+        _queue(t, _thread(t, f"wa-{phone}"), text, {"phone": "+" + phone, "name": profile_name},
+               "The assistant couldn't answer", "Something went wrong while it was replying.")
 
 
 # ---------- broker API ----------
@@ -441,7 +484,8 @@ def approvals(t: Tenant = Depends(current_tenant)):
 
 @protected.get("/leads")
 def leads(t: Tenant = Depends(current_tenant)):
-    return db.list_leads(t.id)
+    """In the order to call them. Once the broker has marked a few good and a few not, their own taste counts for half."""
+    return lead_fit.ranked(t.id)
 
 
 @protected.get("/appointments")
@@ -640,6 +684,8 @@ class CampaignIn(BaseModel):
     csv: str  # the contact file's text
     header_image_url: Optional[str] = None
     source_file: str = ""
+    template_text: str = ""  # the template's body, so its wording can be checked
+    consent_note: str = ""  # how these people agreed, e.g. "Ticked the box on our site visit form"
 
 
 class TestIn(BaseModel):
@@ -667,7 +713,8 @@ def create_campaign(body: CampaignIn, t: Tenant = Depends(current_tenant)):
     """Create a draft campaign from CSV text. Returns counts, sample variables and row problems to review."""
     try:
         return campaigns.create_campaign(body.name, body.template_name, body.language, body.params, body.csv,
-                                         body.header_image_url, body.source_file, tenant_id=t.id)
+                                         body.header_image_url, body.source_file, tenant_id=t.id,
+                                         template_text=body.template_text, consent_note=body.consent_note)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -722,6 +769,15 @@ def opt_outs(t: Tenant = Depends(current_tenant)):
     return campaigns.list_opt_outs(t.id)
 
 
+@protected.get("/consent/{phone}")
+def consent(phone: str, t: Tenant = Depends(current_tenant)):
+    """When this person agreed to hear from the business, and when they asked it to stop."""
+    number = campaigns.normalize_phone(phone)
+    if not number:
+        raise HTTPException(400, "Invalid phone number")
+    return {"opted_out": campaigns.is_opted_out(number, t.id), "history": campaigns.consent_history(number, t.id)}
+
+
 @protected.post("/opt-outs")
 def add_opt_out(body: TestIn, t: Tenant = Depends(current_tenant)):
     phone = campaigns.normalize_phone(body.phone)
@@ -769,6 +825,12 @@ class TenantUpdate(BaseModel):
 def platform_services():
     """Are the garments services switched on and answering?"""
     return services.health()
+
+
+@platform.get("/backups")
+def platform_backups():
+    """Is there a recent, checked backup?"""
+    return backup.status()
 
 
 @platform.get("/tenants")
@@ -835,6 +897,11 @@ def owner_js():
     return FileResponse(Path(__file__).with_name("owner.js"), media_type="text/javascript")
 
 
+@app.get("/desk.js", include_in_schema=False)
+def desk_js():
+    return FileResponse(Path(__file__).with_name("desk.js"), media_type="text/javascript")
+
+
 @app.get("/stellrone/approved")
 def public_answers(authorization: str = Header(default="")):
     token = os.getenv("STELLRONE_READ_TOKEN")
@@ -863,5 +930,6 @@ def platform_page():
 
 
 protected.include_router(owner_routes(current_tenant))
+protected.include_router(desk_routes(current_tenant))
 app.include_router(protected)
 app.include_router(platform)

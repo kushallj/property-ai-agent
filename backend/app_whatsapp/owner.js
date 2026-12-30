@@ -2,7 +2,7 @@ const itemForm = $('#editItem'), postForm = $('#postForm'), findForm = $('#findB
 const answerForm = $('#answerForm');
 const postData = (path, data) => api(path, {method: 'POST', body: JSON.stringify(data)});
 const values = form => Object.fromEntries(new FormData(form));
-let catalogueData, shop, ownerId, recognition;
+let catalogueData, shop, materials, retail, ownerId, recognition;
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 function statusText(message, bad = false) {
@@ -76,11 +76,11 @@ itemForm.onsubmit = event => {
   const match = catalogueData.items.find(item => item[key].toLowerCase() === input[key].trim().toLowerCase());
   if (match && $('#existing').value === '') return statusText('Choose the existing item above to update it.', true);
   if (!confirm('Save ' + input.name + ' at ₹' + Number(input.price).toLocaleString('en-IN') +
-      (shop ? ' with minimum order ' + input.moq : ' in ' + input.locality + ', ' + input.city) + '?')) return;
+      (retail ? '' : shop ? ' with minimum order ' + input.moq : ' in ' + input.locality + ', ' + input.city) + '?')) return;
   action($('#saveItem'), async () => {
     await postData('/catalogue', {...input, revision: catalogueData.revision});
     await loadItems();
-    if (ME.business_type === 'garments') loadPhotos();
+    if (shop && !materials) loadPhotos();
     return 'Saved ' + input.name;
   });
 };
@@ -237,7 +237,8 @@ $('#suggestPost').onclick = () => {
   const price = Number(item.price).toLocaleString('en-IN');
   postForm.elements.caption.value = shop ?
     item.name + ' · ₹' + item.price + (item.unit ? ' per ' + item.unit : '') +
-    '\nMinimum order ' + item.moq + (item.unit ? ' ' + item.unit : '') + '. DM me for dispatch details.' :
+    (retail ? '\nOrder on our website with cash on delivery, or DM us with questions.' :
+    '\nMinimum order ' + item.moq + (item.unit ? ' ' + item.unit : '') + '. DM me for dispatch details.') :
     item.bhk + ' BHK at ' + item.name + ' in ' + item.locality + ', ' + item.city +
     '\n₹' + price + '. DM me to arrange a site visit.';
   $('#postTips').textContent = '';
@@ -266,7 +267,7 @@ async function showPanel(panel) {
   statusText('');
   try {
     if (panel !== 'catalogue' || !catalogueData)
-      await ({catalogue:loadItems, research:loadResearch, answers:loadAnswers, instagram:loadSocial})[panel]();
+      await ({catalogue:loadItems, research:loadResearch, answers:loadAnswers, instagram:loadSocial, ...DESK})[panel]();
   } catch (error) {
     if (ownerId === id && !$('#' + panel).hidden) statusText(error.message, true);
   }
@@ -276,8 +277,9 @@ for (const btn of document.querySelectorAll('#desk nav button')) btn.onclick = (
 function openDesk(me) {
   if (ownerId === me.id) return;
   ownerId = me.id;
-  const materials = me.business_type === 'construction';
-  shop = me.business_type === 'garments' || materials;
+  materials = me.business_type === 'construction';
+  retail = me.business_type === 'jewellery';
+  shop = me.business_type === 'garments' || materials || retail;
   $('#unitLabel').hidden = itemForm.elements.unit.disabled = !materials;
   itemForm.elements.unit.required = materials;
   catalogueData = null;
@@ -285,13 +287,15 @@ function openDesk(me) {
   for (const id of ['existing','answerRows','socialRows','dmRows','researchRows','sourcePreview','postTips','transcript']) $('#' + id).replaceChildren();
   $('#catalogueTitle').textContent = shop ? 'Products and prices' : 'Property listings';
   $('#example').textContent = materials ? 'Try “Roof sheet, price 75, minimum order 100”. Check the unit before saving.' :
+    retail ? 'Try “Silver kada, price 999”.' :
     shop ? 'Try “Cotton kurti, price 550, minimum order 20”.' :
     'Try “Orchid Heights, price 85 lakh”. Fill in the location and listing ID below.';
   for (const group of document.querySelectorAll('#desk .property')) {
     group.hidden = shop;
     for (const input of group.querySelectorAll('input')) input.disabled = shop;
   }
-  $('#minOrder').hidden = itemForm.elements.moq.disabled = !shop;
-  itemForm.elements.moq.required = shop;
-  showPanel('catalogue');
+  $('#minOrder').hidden = itemForm.elements.moq.disabled = !shop || retail;
+  itemForm.elements.moq.required = shop && !retail;
+  openPanels(me);
+  showPanel('today');
 }

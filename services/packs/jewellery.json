@@ -1,0 +1,215 @@
+{
+  "id": "jewellery",
+  "trade": "silver jewellery and devotional gifting shop (retail, orders on the shop's website with cash on delivery)",
+  "enquiry_words": [
+    "price",
+    "prices",
+    "rate",
+    "rates",
+    "kitna",
+    "kitne",
+    "kitni",
+    "daam",
+    "dam",
+    "bhav",
+    "buy",
+    "order",
+    "chahiye",
+    "lena",
+    "kharidna",
+    "cod",
+    "delivery",
+    "gift",
+    "gifting",
+    "available",
+    "photo",
+    "photos",
+    "pic",
+    "picture",
+    "ring",
+    "kada",
+    "locket",
+    "frame",
+    "pendant",
+    "chain",
+    "pin",
+    "chapka",
+    "ऑर्डर",
+    "चाहिए",
+    "दाम",
+    "कीमत",
+    "रेट",
+    "फोटो",
+    "भाव"
+  ],
+  "fallback": "Thank you for messaging Silveram. I want to give you the right answer, so our team will check and reply shortly.",
+  "own_words": "From our catalogue:",
+  "claims": [
+    [
+      "discount",
+      "% off",
+      "offer",
+      "sale",
+      "छूट",
+      "chhoot"
+    ],
+    [
+      "free",
+      "मुफ्त",
+      "muft"
+    ],
+    [
+      "guarantee",
+      "guaranteed",
+      "warranty",
+      "lifetime",
+      "गारंटी"
+    ],
+    [
+      "hallmark",
+      "hallmarked",
+      "bis",
+      "huid",
+      "हॉलमार्क"
+    ],
+    [
+      "sterling"
+    ],
+    [
+      "pure silver",
+      "solid silver",
+      "fine silver",
+      "shuddh",
+      "शुद्ध",
+      "pure chandi"
+    ],
+    [
+      "certificate",
+      "certified"
+    ],
+    [
+      "gram",
+      "grams",
+      "gm",
+      "tola",
+      "weight",
+      "weighs",
+      "वजन",
+      "ग्राम"
+    ],
+    [
+      "adjustable",
+      "free size"
+    ],
+    [
+      "in stock",
+      "stock me",
+      "ready stock",
+      "उपलब्ध",
+      "स्टॉक में"
+    ],
+    [
+      "return",
+      "returnable",
+      "वापस"
+    ],
+    [
+      "refund",
+      "money back"
+    ],
+    [
+      "exchange",
+      "replace",
+      "replacement"
+    ],
+    [
+      "same day",
+      "next day",
+      "express delivery",
+      "tomorrow",
+      "kal tak"
+    ],
+    [
+      "upi",
+      "card",
+      "credit",
+      "emi",
+      "udhaar",
+      "उधार",
+      "online payment"
+    ],
+    [
+      "customi",
+      "personalis",
+      "personaliz",
+      "engrav",
+      "name likh"
+    ],
+    [
+      "handmade",
+      "handcrafted",
+      "antique",
+      "oxidised",
+      "oxidized"
+    ],
+    [
+      "anti tarnish",
+      "tarnish free",
+      "never tarnish",
+      "nickel free",
+      "hypoallergenic",
+      "skin friendly"
+    ],
+    [
+      "cheapest",
+      "lowest",
+      "best price",
+      "wholesale"
+    ],
+    [
+      "purchase cost",
+      "purchase price",
+      "cost price",
+      "our cost",
+      "margin",
+      "profit",
+      "supplier",
+      "khareed"
+    ]
+  ],
+  "photo_words": [
+    "photo",
+    "photos",
+    "pic",
+    "pics",
+    "picture",
+    "pictures",
+    "image",
+    "images",
+    "dikhao",
+    "tasveer",
+    "tasvir",
+    "फोटो",
+    "तस्वीर"
+  ],
+  "photo_reply": "Here it is:",
+  "order_words": [
+    "order",
+    "buy",
+    "kharidna",
+    "kharidni",
+    "kharidunga",
+    "lunga",
+    "lungi",
+    "lenge",
+    "book",
+    "confirm",
+    "pakka",
+    "checkout",
+    "purchase",
+    "ऑर्डर",
+    "खरीदना"
+  ],
+  "kyc": false,
+  "order_reply": "To order, open www.silveram.in, add the piece to your bag and choose cash on delivery. You pay when the parcel arrives, and our team may call you to confirm."
+}

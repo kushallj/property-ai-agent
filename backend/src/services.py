@@ -54,8 +54,12 @@ def health() -> dict:
     return {"enabled": True, "services": out}
 
 
-def turn(kind: str, tenant: str, sender: str, text: str, message_id: str) -> dict:
-    return call("assistant", "POST", f"/v1/{quote(tenant)}/{kind}", {"from": sender, "text": text, "message_id": message_id}, timeout=90)
+def turn(kind: str, tenant: str, sender: str, text: str, message_id: str, trade: Optional[str] = None) -> dict:
+    """`trade` is the client's business type; it picks the services' rules pack (garments when missing)."""
+    body = {"from": sender, "text": text, "message_id": message_id}
+    if trade:
+        body["trade"] = trade
+    return call("assistant", "POST", f"/v1/{quote(tenant)}/{kind}", body, timeout=90)
 
 
 def transcribe(audio: bytes, mime: str) -> str:

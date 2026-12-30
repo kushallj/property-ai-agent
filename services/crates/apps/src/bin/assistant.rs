@@ -24,8 +24,9 @@ async fn main() {
     let registry = GstApi::from_env().map(|g| Arc::new(g) as Arc<dyn GstRegistry>);
     println!("assistant: GST portal checks {}", if registry.is_some() { "on" } else { "off (format check only)" });
     let kyc = Arc::new(Kyc::new(store.clone(), registry));
-    let pack = include_str!("../../../../packs/garments.json");
-    let assistant = Arc::new(Assistant::new(
+    // The first pack is the default for messages that name no trade.
+    let packs = [include_str!("../../../../packs/garments.json"), include_str!("../../../../packs/jewellery.json")];
+    let assistant = Arc::new(Assistant::with_packs(
         Ports {
             llm: Arc::new(llm),
             knowledge: Arc::new(Peer::new(
@@ -41,7 +42,7 @@ async fn main() {
             codes: Arc::new(SecureCodes),
             kyc: kyc.clone(),
         },
-        pack,
+        &packs,
     ).expect("pack"));
     let pairing = Arc::new(Pairing::new(store.clone()));
     let stt = Endpoint::from_env("STT");

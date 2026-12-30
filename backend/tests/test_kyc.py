@@ -52,7 +52,7 @@ def test_kyc_export_is_safe_to_open_in_excel(client):
 
 def test_the_owner_gets_the_specific_kyc_note(monkeypatch):
     monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
-    monkeypatch.setattr(server.services, "turn", lambda *a: {"text": "Dhanyavaad", "needs_human": True, "trace": {"outcome": "kyc"},
+    monkeypatch.setattr(server.services, "turn", lambda *a, **kw: {"text": "Dhanyavaad", "needs_human": True, "trace": {"outcome": "kyc"},
         "owner_note": "KYC done for +91: Asha Textiles 27AAPFU0939F1ZV, Surat. GST verified on the portal."})
     told = []
     monkeypatch.setattr(server, "notify_broker", lambda text, t: told.append(text))

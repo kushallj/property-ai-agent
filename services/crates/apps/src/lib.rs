@@ -173,6 +173,9 @@ struct Turn {
     from: String,
     text: String,
     message_id: String,
+    /// The client's trade (a pack id such as "garments" or "jewellery"). Missing: the server's default.
+    #[serde(default)]
+    trade: Option<String>,
 }
 pub fn assistant(d: Desk, token: String) -> Router {
     let routes = Router::new()
@@ -190,14 +193,14 @@ pub fn assistant(d: Desk, token: String) -> Router {
 async fn owner(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
     Ok(Json(
         d.assistant
-            .owner(&Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
+            .owner_for(m.trade.as_deref(), &Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
             .await?,
     ))
 }
 async fn customer(State(d): State<Desk>, Path(t): Path<String>, Json(m): Json<Turn>) -> Out<Reply> {
     Ok(Json(
         d.assistant
-            .customer(&Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
+            .customer_for(m.trade.as_deref(), &Tenant::parse(&t)?, &m.from, &m.text, &m.message_id)
             .await?,
     ))
 }

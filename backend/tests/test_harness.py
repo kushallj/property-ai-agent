@@ -211,7 +211,7 @@ def test_traces_need_a_key(monkeypatch):
 def test_garment_turns_are_traced_too(monkeypatch):
     from dataclasses import replace
     t = replace(server.tenancy.get("default"), business_type="garments")
-    monkeypatch.setattr(server.services, "turn", lambda *a: {"text": "From our price list: x", "needs_human": True,
+    monkeypatch.setattr(server.services, "turn", lambda *a, **kw: {"text": "From our price list: x", "needs_human": True,
         "trace": {"contract": "abc", "outcome": "replaced", "why": "kurti: discount", "sources": ["cat"]}})
     server.handle_customer(t, "default:g", "my secret", {"phone": "+91"}, None, "m")
     x = trace.recent("default")[0]

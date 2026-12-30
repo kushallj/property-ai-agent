@@ -75,12 +75,13 @@ def test_services_off_changes_nothing_and_says_so(client):
 def test_garment_shop_routes_customers_and_owner(client, monkeypatch):
     monkeypatch.setenv("SERVICE_TOKEN", "x" * 32)
     tid, key = add_broker(client, "Shop", business_type="garments", whatsapp_phone_number_id="111", broker_whatsapp="+919811100001")
-    seen = []
-    monkeypatch.setattr(services, "turn", lambda *a: seen.append(a) or {"text": "Kurti is 450", "needs_human": False})
+    seen, trades = [], []
+    monkeypatch.setattr(services, "turn", lambda *a, **kw: seen.append(a) or trades.append(kw.get("trade")) or {"text": "Kurti is 450", "needs_human": False})
     client.post("/webhook", json=wa_message("111", "919800004521", "kurti price", "m1"))
     client.post("/webhook", json=wa_message("111", "919811100001", "plan", "m2"))
     assert [(k, t, x) for k, t, _, x, _ in seen] == [("customer", tid, "kurti price"), ("owner", tid, "plan")]
     assert [a[4] for a in seen] == ["m1", "m2"] and db.get_usage(tid)["ai_turns"] == 1
+    assert trades == ["garments", "garments"], "the services get the client's trade"
     monkeypatch.setattr(services, "whatsapp_voice", lambda i, tok: (b"x", "audio/ogg"))
     monkeypatch.setattr(services, "transcribe", lambda *a: "start campaign 2")
     voice = wa_message("111", "919811100001", "", "m3")
@@ -137,3 +138,41 @@ def test_customer_can_still_change_their_mind():
     assert keep_stated({"bhk": 2, "max_price": 1}, [SAID, "actually 2BHK under 90 lakh"], now) == {"bhk": 2, "min_price": 6_300_000, "max_price": 9_000_000}
     assert keep_stated({"locality": "Hebbal"}, [SAID, "ok"], now) == {}
     assert keep_stated({"locality": "Hebbal"}, [SAID, "what about hebbal?"], now) == {"locality": "Hebbal"}
+
+
+def test_jewellery_shop_uses_the_services_with_its_own_trade(client, monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "x" * 32)
+    tid, key = add_broker(client, "Silveram", business_type="jewellery", whatsapp_phone_number_id="222", broker_whatsapp="+917766911777")
+    calls = []
+    monkeypatch.setattr(services, "turn", lambda *a, **kw: calls.append((a[0], a[3], kw.get("trade"))) or
+                        {"text": "The Peacock Ring is ₹12,999.", "needs_human": False})
+    client.post("/webhook", json=wa_message("222", "919800004521", "peacock ring price", "j1"))
+    client.post("/webhook", json=wa_message("222", "917766911777", "plan", "j2"))
+    assert calls == [("customer", "peacock ring price", "jewellery"), ("owner", "plan", "jewellery")]
+    me = client.get("/me", headers=key).json()
+    assert me["business_type"] == "jewellery"
+
+
+def test_jewellery_catalogue_needs_no_minimum_order(client, monkeypatch):
+    from app_whatsapp import owner
+    monkeypatch.setenv("SERVICE_TOKEN", "x" * 32)
+    tid, key = add_broker(client, "Silveram", business_type="jewellery")
+    saved = {}
+    def fake_call(service, method, path, body=None, timeout=60):
+        if method == "POST" and path.endswith("/docs"):
+            saved["csv"] = body["csv"]
+            return {"chunks": 1}
+        return []
+    monkeypatch.setattr(services, "call", fake_call)
+    monkeypatch.setattr(owner.services, "call", fake_call)
+    csv = "item,price,category,description\nSilver Kada,999,Kada & bangles,Patterned bangles\n"
+    assert client.post("/knowledge", headers=key, json={"id": "price-list", "title": "Catalogue", "csv": csv}).status_code == 200
+    cat = client.get("/catalogue", headers=key).json()
+    assert cat["items"] == [{"name": "Silver Kada", "price": "999", "moq": None}]
+    r = client.post("/catalogue", headers=key, json={"name": "Silver Kada", "price": 1099, "revision": cat["revision"]})
+    assert r.status_code == 200, r.text
+    assert "Silver Kada,1099,Kada & bangles,Patterned bangles" in saved["csv"] and "moq" not in saved["csv"]
+    new = client.get("/catalogue", headers=key).json()
+    r = client.post("/catalogue", headers=key, json={"name": "Shiv Locket", "price": 4999, "revision": new["revision"]})
+    assert r.status_code == 200, r.text
+    assert "Shiv Locket,4999" in saved["csv"]

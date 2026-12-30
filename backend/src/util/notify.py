@@ -36,21 +36,37 @@ def _graph_url(path: str) -> str:
 
 
 def send_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> bool:
+    return deliver_whatsapp(to, text, tenant)[0] == "sent"
+
+
+def deliver_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> tuple[str, str]:
+    """Returns ('sent', message id), ('failed', why) or ('unknown', '').
+
+    'unknown' means the request may have reached WhatsApp before the connection broke, so sending again could
+    message the customer twice.
+    """
     t = _tenant(tenant)
     sent_log.append((to, text))
     if not t.whatsapp_ready():
         logger.info("[WhatsApp not configured for %s] to %s: %s", t.id, to, text)
-        return False
+        return "failed", "WhatsApp isn't connected for this account. Nothing was sent."
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "text",
                "text": {"preview_url": False, "body": text[:4096]}}
     try:
         r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
                        headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
         r.raise_for_status()
-        return True
     except httpx.HTTPError as exc:
         logger.error("WhatsApp send for %s to %s failed: %s", t.id, to, exc)
-        return False
+        if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+            return "failed", "Couldn't connect to WhatsApp. Nothing was sent."
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500:
+            return "failed", f"WhatsApp refused it (error {exc.response.status_code}). Nothing was sent."
+        return "unknown", ""
+    try:
+        return "sent", r.json()["messages"][0]["id"]
+    except Exception:  # accepted, but without an id we can follow
+        return "sent", ""
 
 
 def send_whatsapp_image(to: str, url: str, caption: str = "", tenant: "Optional[Tenant]" = None) -> bool:

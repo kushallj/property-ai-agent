@@ -23,7 +23,9 @@ DEFAULT = db.DEFAULT_TENANT
 EDITABLE = ("name", "assistant_name", "broker_whatsapp", "whatsapp_phone_number_id", "whatsapp_token",
             "whatsapp_business_account_id", "whatsapp_app_secret", "daily_limit", "ai_monthly_limit",
             "campaign_hours", "status", "notes", "business_type")
-BUSINESS_TYPES = ("real_estate", "garments", "construction")
+BUSINESS_TYPES = ("real_estate", "garments", "construction", "jewellery")
+# Shops answered by the Rust services, each with its own pack in services/packs/<type>.json.
+SERVICE_TYPES = ("garments", "jewellery")
 SECRETS = ("whatsapp_token", "whatsapp_app_secret")
 
 
@@ -47,7 +49,12 @@ class Tenant:
 
     @property
     def uses_services(self) -> bool:
-        return self.business_type == "garments"
+        return self.business_type in SERVICE_TYPES
+
+    @property
+    def retail(self) -> bool:
+        """Sells single pieces: no minimum order, no buyer GST/KYC."""
+        return self.business_type == "jewellery"
 
     @property
     def is_default(self) -> bool:

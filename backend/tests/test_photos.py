@@ -63,7 +63,7 @@ def test_media_is_public_and_cached_forever(client, monkeypatch):
 
 def test_customers_get_the_photos_on_whatsapp(monkeypatch):
     monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
-    monkeypatch.setattr(server.services, "turn", lambda *a: {"text": "Here is what it looks like:", "needs_human": False,
+    monkeypatch.setattr(server.services, "turn", lambda *a, **kw: {"text": "Here is what it looks like:", "needs_human": False,
         "media": [{"url": "https://x/media/asha/a.jpg", "caption": "Cotton kurti"}], "trace": {"outcome": "photo"}})
     t = replace(server.tenancy.get("default"), business_type="garments")
     notify.sent_log.clear()
@@ -89,7 +89,7 @@ def test_the_dashboard_has_the_photo_section():
 
 def test_a_photo_whatsapp_refuses_is_handed_to_the_broker(monkeypatch):
     monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
-    monkeypatch.setattr(server.services, "turn", lambda *a: {"text": "Here is what it looks like:", "needs_human": False,
+    monkeypatch.setattr(server.services, "turn", lambda *a, **kw: {"text": "Here is what it looks like:", "needs_human": False,
         "media": [{"url": "https://x/a.jpg", "caption": "Cotton kurti"}], "trace": {}})
     monkeypatch.setattr(server, "send_whatsapp_image", lambda *a: False)
     monkeypatch.setattr(server, "send_whatsapp", lambda *a: True)

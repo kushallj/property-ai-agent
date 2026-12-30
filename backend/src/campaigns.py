@@ -34,6 +34,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
+from src import compliance, triage
 from src.tenancy import Tenant, get as get_tenant
 from src.util import db
 from src.util.india import now_ist
@@ -43,7 +44,6 @@ DEFAULT = db.DEFAULT_TENANT
 
 logger = logging.getLogger(__name__)
 
-STOP_WORDS = {"stop", "unsubscribe", "stop promotions", "opt out", "optout", "band karo", "no more messages"}
 START_WORDS = {"start", "subscribe", "start promotions"}
 # Meta Cloud API error codes (https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes)
 RETRYABLE = {1, 2, 4, 429, 80007, 130429, 131048, 131056}
@@ -138,17 +138,47 @@ def is_opted_out(phone: str, tenant_id: str = DEFAULT) -> bool:
         return conn.execute("SELECT 1 FROM tenant_opt_outs WHERE tenant_id = ? AND phone = ?", (tenant_id, phone)).fetchone() is not None
 
 
+def log_consent(conn, tenant_id: str, phone: str, kind: str, detail: str) -> None:
+    """The history of who agreed, who stopped and when. Only ever added to: it is the proof if someone complains."""
+    conn.execute("INSERT INTO consent_events (tenant_id, phone, kind, detail, at) VALUES (?,?,?,?,?)",
+                 (tenant_id, phone, kind, detail[:300], now_ist().isoformat(timespec="seconds")))
+
+
+def consent_history(phone: str, tenant_id: str = DEFAULT) -> list[dict]:
+    with db.connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT kind, detail, at FROM consent_events WHERE tenant_id = ? AND phone = ? ORDER BY id DESC",
+                                              (tenant_id, phone))]
+
+
+_YES = {"yes", "y", "true", "1", "haan", "ha", "agreed", "opted in", "opt in", "opted-in", "opt-in", "granted", "subscribed"}
+
+
+def consent_given(value: str) -> bool:
+    """Only a clear yes, or the past date they agreed on, counts. Blank, "No", "pending" and anything unclear don't."""
+    text = " ".join(str(value or "").strip().lower().split())
+    if text in _YES:
+        return True
+    for form in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(text[:10] if form == "%Y-%m-%d" else text, form).date() <= now_ist().date()
+        except ValueError:
+            continue
+    return False
+
+
 def opt_out(phone: str, reason: str = "replied STOP", tenant_id: str = DEFAULT) -> None:
     now = now_ist().isoformat(timespec="seconds")
     with db.connect() as conn:
         conn.execute("INSERT OR REPLACE INTO tenant_opt_outs VALUES (?,?,?,?)", (tenant_id, phone, reason, now))
+        log_consent(conn, tenant_id, phone, "opt_out", reason)
         conn.execute("UPDATE campaign_recipients SET status = 'opted_out' WHERE phone = ? AND status = 'queued' "
                      "AND campaign_id IN (SELECT id FROM campaigns WHERE tenant_id = ?)", (phone, tenant_id))
 
 
 def opt_in(phone: str, tenant_id: str = DEFAULT) -> None:
     with db.connect() as conn:
-        conn.execute("DELETE FROM tenant_opt_outs WHERE tenant_id = ? AND phone = ?", (tenant_id, phone))
+        if conn.execute("DELETE FROM tenant_opt_outs WHERE tenant_id = ? AND phone = ?", (tenant_id, phone)).rowcount:
+            log_consent(conn, tenant_id, phone, "opt_in", "replied START")
 
 
 def list_opt_outs(tenant_id: str = DEFAULT) -> list[dict]:
@@ -158,12 +188,16 @@ def list_opt_outs(tenant_id: str = DEFAULT) -> list[dict]:
 
 # ---------- campaigns ----------
 def create_campaign(name: str, template_name: str, language: str, params: list[str], csv_text: str,
-                    header_image_url: Optional[str] = None, source_file: str = "", tenant_id: str = DEFAULT) -> dict:
+                    header_image_url: Optional[str] = None, source_file: str = "", tenant_id: str = DEFAULT,
+                    template_text: str = "", consent_note: str = "") -> dict:
+    """A draft campaign. consent_note says how these people agreed, when the file has no consent column of its own."""
     rows, meta = parse_contacts(csv_text)
+    consent_col = next((c for c in meta["columns"] if re.search(r"consent|opt_?in\b|agreed|permission", c) and not re.search(r"source|proof|by$", c)), None)
+    meta["consent_column"] = consent_col
     now = now_ist().isoformat(timespec="seconds")
     seen, recipients = set(), []
     counts = {"rows": len(rows), "queued": 0, "invalid_phone": 0, "duplicates": 0, "opted_out": 0, "missing_values": 0}
-    problems = []
+    problems, no_consent = [], 0
     for i, row in enumerate(rows, start=2):  # row 1 is the header
         phone = normalize_phone(row["phone_raw"])
         if not phone:
@@ -178,6 +212,9 @@ def create_campaign(name: str, template_name: str, language: str, params: list[s
         if is_opted_out(phone, tenant_id):
             status, error = "opted_out", "opted out earlier"
             counts["opted_out"] += 1
+        elif consent_col and not consent_given(row["data"].get(consent_col, "")):
+            status, error = "skipped", "no clear consent in the file"
+            no_consent += 1
         else:
             try:
                 rendered = render_params(params, row["name"], row["data"])
@@ -190,15 +227,35 @@ def create_campaign(name: str, template_name: str, language: str, params: list[s
 
     with db.connect() as conn:
         cur = conn.execute(
-            "INSERT INTO campaigns (name, template_name, language, params_json, header_image_url, status, note, source_file, created_at, tenant_id) "
-            "VALUES (?,?,?,?,?,'draft','',?,?,?)",
-            (name, template_name, language, json.dumps(params, ensure_ascii=False), header_image_url, source_file, now, tenant_id))
+            "INSERT INTO campaigns (name, template_name, language, params_json, header_image_url, status, note, source_file, created_at, tenant_id, template_text) "
+            "VALUES (?,?,?,?,?,'draft','',?,?,?,?)",
+            (name, template_name, language, json.dumps(params, ensure_ascii=False), header_image_url, source_file, now, tenant_id, template_text[:4096]))
         cid = int(cur.lastrowid)
         conn.executemany(
             "INSERT INTO campaign_recipients (campaign_id, phone, name, data_json, params_json, status, error) VALUES (?,?,?,?,?,?,?)",
             [(cid, *r) for r in recipients])
+        proof = f"“{consent_col}” column in {source_file or 'the uploaded file'}" if consent_col else consent_note.strip()
+        if proof:
+            conn.executemany("INSERT INTO consent_events (tenant_id, phone, kind, detail, at) VALUES (?,?,'consent',?,?)",
+                             [(tenant_id, r[0], f"Campaign {cid}: {proof}"[:300], now) for r in recipients if r[4] == "queued"])
     samples = [{"phone": "+" + r[0], "name": r[1], "variables": json.loads(r[3])} for r in recipients if r[4] == "queued"][:3]
-    return {"id": cid, "counts": counts, "columns": meta, "samples": samples, "problems": problems[:20]}
+    return {"id": cid, "counts": counts, "columns": meta, "samples": samples, "problems": problems[:20], "no_consent": no_consent,
+            "consent_recorded": bool(proof), "wording": check_wording(cid)}
+
+
+def _wording(cid: int) -> tuple[str, str]:
+    """(the message as the first person will read it, business type)."""
+    c = get_campaign(cid)
+    params = json.loads(c["params_json"] or "[]")
+    first = recipients(cid, "queued", limit=1)
+    values = json.loads(first[0]["params_json"]) if first else params
+    body = re.sub(r"\{\{(\d+)\}\}", lambda m: values[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(values) else "", c["template_text"] or "")
+    return body or " ".join(values), _t(c["tenant_id"]).business_type
+
+
+def check_wording(cid: int) -> dict:
+    text, business_type = _wording(cid)
+    return compliance.check(text, business_type, "ad")
 
 
 def get_campaign(cid: int, tenant_id: Optional[str] = None) -> Optional[dict]:
@@ -244,6 +301,11 @@ def set_status(cid: int, status: str, note: str = "", tenant_id: Optional[str] =
     allowed = {"running": {"draft", "paused"}, "paused": {"running"}, "cancelled": {"draft", "running", "paused"}}
     if c["status"] not in allowed.get(status, set()):
         raise ValueError(f"Can't change a {c['status']} campaign to {status}")
+    if status == "running":
+        text, business_type = _wording(cid)
+        wrong = compliance.blocked(text, business_type, "ad")
+        if wrong:
+            raise ValueError(wrong)
     now = now_ist().isoformat(timespec="seconds")
     with db.connect() as conn:
         conn.execute("UPDATE campaigns SET status = ?, note = ?, started_at = coalesce(started_at, ?), "
@@ -419,7 +481,7 @@ def apply_status(status: dict) -> None:
 def on_inbound(phone: str, text: str, tenant_id: str = DEFAULT) -> dict:
     """Check an incoming message to one broker for STOP/START and campaign replies. phone: digits, e.g. '919800004521'."""
     t = re.sub(r"[^a-z ]", "", (text or "").lower()).strip()
-    if t in STOP_WORDS:
+    if triage.is_opt_out(text):
         opt_out(phone, tenant_id=tenant_id)
         return {"action": "opted_out"}
     if t in START_WORDS and is_opted_out(phone, tenant_id):
@@ -443,5 +505,7 @@ def export_csv(cid: int) -> str:
     w = csv.writer(out)
     w.writerow(["phone", "name", "status", "error", "sent_at", "delivered_at", "read_at", "replied_at"])
     for r in recipients(cid, limit=1_000_000):
-        w.writerow(["+" + r["phone"], r["name"], r["status"], r["error"] or "", r["sent_at"] or "", r["delivered_at"] or "", r["read_at"] or "", r["replied_at"] or ""])
+        # a leading = + - or @ would run as a formula when the file is opened in Excel
+        name = "'" + r["name"] if r["name"] and r["name"][0] in "=+-@\t\r" else r["name"]
+        w.writerow(["+" + r["phone"], name, r["status"], r["error"] or "", r["sent_at"] or "", r["delivered_at"] or "", r["read_at"] or "", r["replied_at"] or ""])
     return out.getvalue()

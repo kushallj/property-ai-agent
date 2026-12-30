@@ -235,6 +235,29 @@ Notes for going live:
 - `src/runner.py`: one turn / approve / decline, shared by CLI and server
 - `app_whatsapp/server.py`: WhatsApp webhook and REST API
 - `main.py`: terminal chat
+## Ideas brought over from AI Business OS
+
+Written fresh for this repo, for every business type unless noted. None of it makes an extra AI call.
+
+| Where | What it does | Code |
+|---|---|---|
+| **Today** | What waits for the owner, most urgent first, and yesterday against a usual day. A source that can't be read is listed as unread, never shown as zero. Also added to the 8:30 morning message. | `src/today.py` |
+| **Messages** | Fraud, bereavement, complaints, wrong orders, money disputes and "let me talk to a person" skip the assistant. The customer gets a holding reply, the owner is alerted, and the message waits here until someone deals with it. So does anything the assistant couldn't answer. Replies are refused after an opt-out, after WhatsApp's 24 hours, or if the customer has written again. If the connection drops mid-send, the reply is marked to check and never sent twice. | `src/triage.py`, `src/inbox.py` |
+| **Saved replies** | Suggests an approved answer when a question is asked in other words, and finds reusable answers in an exported WhatsApp chat. Both need the owner's approval. | `src/matching.py` |
+| **Leads** (property) | Approve visits, and mark leads good, won or not a fit. After three of each, the order also reflects the owner's own choices, with the reason shown. | `src/lead_fit.py` |
+| **Payments** | Who to remind or call, reminders the owner sends from their own WhatsApp, and bank credits matched to invoices. Nothing is sent and no payment is recorded without the owner. Threats, wrong amounts and unknown bank details are refused. | `src/payments.py` |
+| **Campaigns** | A consent column is respected: only a clear yes or a past date counts. Who agreed, who stopped and when is kept (`GET /consent/{phone}`). "Message mat karo" and "मैसेज मत करो" now opt out, "Don't call before 6" doesn't. Wording such as guaranteed returns stops a campaign from starting. | `src/campaigns.py`, `src/compliance.py` |
+
+**Backups.** Set `BACKUP_DIR` for a checked daily backup from 3 AM (the newest 14 are kept), or run `python -m src.backup`.
+Restore into an empty folder with `python -m src.backup --restore <backup> <folder>`. `GET /platform/backups` says whether one is
+recent. Backups hold customer data and WhatsApp tokens, so keep them private and copy them off the server. The Rust services'
+`.redb` files are not included; use the host's disk snapshots for those.
+
+**Rehearsal.** `python -m src.rehearsal --tenant <id>` puts a property or materials assistant in front of seven difficult customers
+and checks the replies. It works on a copy with every WhatsApp number removed, and uses about 15 AI replies.
+
+The wording check is a set of rules, not legal advice.
+
 ## Owner tools in /admin
 
 Use a tenant key for each business. Run one application process per SQLite database and keep DB_PATH on persistent storage. The server creates the new tables on first connection. Set ADMIN_API_KEY before exposing the server. The public pitch demos have their own sample data.

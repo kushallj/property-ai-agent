@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
+from src import backup, today
 from src.tenancy import Tenant, active as active_tenants, get as get_tenant
 from src.util import db
 from src.util.india import fmt_ist, format_inr, now_ist, parse_ist
@@ -81,16 +82,18 @@ def _briefing_check(now: datetime, t: Tenant) -> list:
     visits = db.appointments_between(day.isoformat(), (day + timedelta(days=1)).isoformat(), t.id)
     hot = [l for l in db.list_leads(t.id) if l["band"] == "Hot"][:3]
     pending = db.pending_approvals(t.id)
-    if not (new or visits or hot or pending):
+    waiting = today.lines(t, now)
+    if not (new or visits or hot or pending or waiting):
         return []
-    return [{"new": new, "visits": visits, "hot": hot, "pending": pending}]
+    return [{"new": new, "visits": visits, "hot": hot, "pending": pending, "waiting": waiting}]
 
 
 def _briefing_act(now: datetime, items: list, t: Tenant) -> str:
     d = items[0]
     lines = [f"Good morning! Your day at {t.name} ({now.strftime('%a %d %b')})."]
     hot_new = sum(1 for l in d["new"] if l["band"] == "Hot")
-    lines.append(f"New leads in the last 24 hours: {len(d['new'])} ({hot_new} hot).")
+    if t.business_type == "real_estate":
+        lines.append(f"New leads in the last 24 hours: {len(d['new'])} ({hot_new} hot).")
     if d["hot"]:
         lines.append("Call these first:")
         for l in d["hot"]:
@@ -106,6 +109,8 @@ def _briefing_act(now: datetime, items: list, t: Tenant) -> str:
     if d["pending"]:
         lines.append(f"{len(d['pending'])} visit request(s) waiting for your approval: "
                      + ", ".join(f"YES {p['code']}" for p in d["pending"][:3]))
+    if d["waiting"]:
+        lines += ["Waiting for you on the dashboard:", *d["waiting"]]
     notify_broker("\n".join(lines), t)
     return f"briefing sent ({len(d['visits'])} visits, {len(d['hot'])} hot leads)"
 
@@ -211,6 +216,11 @@ def start_background(interval_s: int = 60) -> threading.Event:
                     logger.info("Routine %s", res)
             except Exception:
                 logger.exception("Routine tick failed")
+            try:
+                if made := backup.daily():
+                    logger.info("Backup made and checked: %s", made.name)
+            except Exception:
+                logger.exception("Backup failed")
             stop.wait(interval_s)
 
     threading.Thread(target=loop, name="routines", daemon=True).start()

@@ -10,7 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
-from src import business, services
+from src import business, compliance, services
 from app_whatsapp import instagram
 from src.instagram_caption.caption import analyse
 from src.util import db
@@ -76,19 +76,21 @@ def remove_sheet(t, doc_id):
         return result
 
 
-def sheet(tenant):
+def sheet(tenant, retail=False):
+    """The editable price list. Retail shops (single pieces) need no moq column."""
+    need = {"item", "price"} if retail else {"item", "price", "moq"}
     with db.connect() as conn:
         row = conn.execute("SELECT sheet FROM price_sheets WHERE tenant=?", (tenant,)).fetchone()
     if not row:
         # A shop may already have a catalogue that predates the editor.
         if services.call("knowledge", "GET", f"/v1/{tenant}/photos"):
             raise HTTPException(409, "Upload your current price list once below to enable editing.")
-        return ["item", "price", "moq"], []
+        return (["item", "price"] if retail else ["item", "price", "moq"]), []
     reader = csv.DictReader(io.StringIO((row[0] or "").lstrip("\ufeff")))
     columns = reader.fieldnames or []
     rows = list(reader)
-    if not {"item", "price", "moq"}.issubset(columns) or any(None in r or not r["item"] for r in rows):
-        raise HTTPException(409, "Use the CSV upload with item, price and moq columns to enable editing.")
+    if not need.issubset(columns) or any(None in r or not r["item"] for r in rows):
+        raise HTTPException(409, f"Use the CSV upload with {', '.join(sorted(need))} columns to enable editing.")
     return columns, rows
 
 
@@ -103,9 +105,9 @@ def catalogue(t):
                 "SELECT name,price,moq,unit FROM materials WHERE tenant=? ORDER BY name", (t.id,))]
         return {"revision": revision(items), "items": items}
     if t.uses_services:
-        columns, rows = sheet(t.id)
+        columns, rows = sheet(t.id, t.retail)
         return {"revision": revision((columns, rows)), "items": [
-            {"name": row["item"], "price": row["price"], "moq": row["moq"]} for row in rows]}
+            {"name": row["item"], "price": row["price"], "moq": row.get("moq")} for row in rows]}
     rows = db.list_listings(t.id)
     return {"revision": revision(rows), "items": [
         {**{key: row[key] for key in ("city", "locality", "bhk", "listing_id", "carpet_sqft", "builder", "rera_id")},
@@ -126,10 +128,10 @@ def update_product(t, body):
                              (t.id, body.name, body.price, body.moq, body.unit))
                 conn.execute("UPDATE answers SET approved=0 WHERE tenant=?", (t.id,))
         elif t.uses_services:
-            columns, rows = sheet(t.id)
+            columns, rows = sheet(t.id, t.retail)
             if body.revision != revision((columns, rows)):
                 raise HTTPException(409, "Your catalogue changed. Reload and review before saving.")
-            if not body.moq:
+            if not body.moq and not t.retail:
                 raise HTTPException(400, "Enter a minimum order.")
             matches = [r for r in rows if business.normalize(r["item"]) == business.normalize(body.name)]
             if len(matches) > 1:
@@ -137,7 +139,9 @@ def update_product(t, body):
             if not matches:
                 rows.append({"item": body.name})
             row = matches[0] if matches else rows[-1]
-            row.update(price=str(body.price), moq=str(body.moq))
+            row["price"] = str(body.price)
+            if "moq" in columns and body.moq:
+                row["moq"] = str(body.moq)
             buf = io.StringIO()
             writer = csv.DictWriter(buf, fieldnames=columns)
             writer.writeheader()
@@ -192,6 +196,8 @@ def owner_routes(current_tenant):
                 return {"removed": True}
             if not business.reusable(question):
                 raise HTTPException(400, "Use a general question such as ‘What are your opening hours?’ Keep prices, personal details and orders out of saved replies.")
+            if wrong := compliance.blocked(body.answer, t.business_type):
+                raise HTTPException(400, wrong)
             conn.execute("""INSERT INTO answers(tenant,question,answer,approved,updated) VALUES(?,?,?,1,?)
                 ON CONFLICT(tenant,question) DO UPDATE SET answer=excluded.answer,approved=1,updated=excluded.updated""",
                 (t.id, question, body.answer, int(time.time())))
@@ -240,12 +246,17 @@ def owner_routes(current_tenant):
 
     @router.post("/instagram/check")
     def review(body: Caption, t=current):
-        return analyse(body.caption)
+        report = analyse(body.caption)
+        report["checks"] += [{"check": f["title"], "status": "FAIL" if f["severity"] == "block" else "WARN", "detail": f"{f['title']}. {f['fix']}"}
+                             for f in compliance.check(body.caption, t.business_type, "ad")["findings"]]
+        return report
 
     @router.post("/instagram")
     def create(body: Draft, t=current):
         if body.image.scheme != "https" or body.image.username or body.image.password:
             raise HTTPException(400, "Use a public HTTPS photo link.")
+        if wrong := compliance.blocked(body.caption, t.business_type, "ad"):
+            raise HTTPException(400, wrong)
         with db.connect() as conn:
             conn.execute("""INSERT OR IGNORE INTO social_drafts(tenant,caption,image,state,created)
                 VALUES(?,?,?,'local',?)""", (t.id, body.caption, str(body.image), int(time.time())))

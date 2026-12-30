@@ -109,6 +109,39 @@ CREATE TABLE IF NOT EXISTS turn_traces (
     steps TEXT, ms INTEGER, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_traces_tenant ON turn_traces (tenant_id, id);
+CREATE TABLE IF NOT EXISTS last_inbound (tenant_id TEXT, phone TEXT, at TEXT, PRIMARY KEY (tenant_id, phone));
+CREATE TABLE IF NOT EXISTS inbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, thread_id TEXT, phone TEXT, name TEXT, text TEXT,
+    topic TEXT, why TEXT, urgent INTEGER, state TEXT, received_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inbox ON inbox (tenant_id, state);
+CREATE TABLE IF NOT EXISTS inbox_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, thread_id TEXT, last_id INTEGER, suggested INTEGER,
+    how TEXT, outcome TEXT, wamid TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_replies ON inbox_replies (tenant_id, thread_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_wamid ON inbox_replies (wamid);
+CREATE TABLE IF NOT EXISTS consent_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, phone TEXT, kind TEXT, detail TEXT, at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_consent ON consent_events (tenant_id, phone);
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, number TEXT, customer TEXT, phone TEXT, issued TEXT, due TEXT,
+    amount INTEGER, state TEXT DEFAULT 'open', promised TEXT, UNIQUE (tenant_id, number, customer)
+);
+CREATE TABLE IF NOT EXISTS invoice_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, invoice INTEGER, amount INTEGER, day TEXT, reference TEXT,
+    undone INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments ON invoice_payments (tenant_id, invoice);
+CREATE TABLE IF NOT EXISTS payment_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, customer TEXT, day TEXT, how TEXT, stage TEXT
+);
+CREATE TABLE IF NOT EXISTS payment_settings (tenant_id TEXT PRIMARY KEY, how_to_pay TEXT);
+CREATE TABLE IF NOT EXISTS bank_credits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, mark TEXT, day TEXT, text TEXT, amount INTEGER,
+    state TEXT DEFAULT 'new', UNIQUE (tenant_id, mark)
+);
 """
 
 # Columns added after the first release. Older databases get them on first connect;
@@ -116,10 +149,11 @@ CREATE INDEX IF NOT EXISTS idx_traces_tenant ON turn_traces (tenant_id, id);
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
     "tenants": {"business_type": "TEXT DEFAULT 'real_estate'"},
-    "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'"},
+    "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'",
+              "outcome": "TEXT", "outcome_at": "TEXT"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},
     "approvals": {"tenant_id": "TEXT DEFAULT 'default'"},
-    "campaigns": {"tenant_id": "TEXT DEFAULT 'default'"},
+    "campaigns": {"tenant_id": "TEXT DEFAULT 'default'", "template_text": "TEXT DEFAULT ''"},
 }
 
 
@@ -303,10 +337,12 @@ def leads_created_since(iso: str, tenant_id: str = DEFAULT_TENANT) -> list[dict]
 
 
 def nurture_candidates(quiet_since: str, nurtured_before: str, tenant_id: str = DEFAULT_TENANT) -> list[dict]:
-    """Warm/Cold leads with a number, quiet since `quiet_since`, not nurtured since `nurtured_before`, not opted out."""
+    """Warm/Cold leads with a number, quiet since `quiet_since`, not nurtured since `nurtured_before`, not opted out,
+    and not already marked won or not a fit by the broker."""
     with connect() as conn:
         return [dict(r) for r in conn.execute(
             """SELECT * FROM leads WHERE tenant_id = ? AND band IN ('Warm','Cold') AND phone IS NOT NULL AND city IS NOT NULL
+               AND outcome IS NOT 'not_a_fit' AND outcome IS NOT 'won'
                AND updated_at < ? AND (last_nurture_at IS NULL OR last_nurture_at < ?)
                AND REPLACE(phone, '+', '') NOT IN (SELECT phone FROM tenant_opt_outs WHERE tenant_id = ?) ORDER BY score DESC""",
             (tenant_id, quiet_since, nurtured_before, tenant_id))]

@@ -57,10 +57,12 @@ struct World {
     calls: Mutex<Vec<String>>,
     updates: Mutex<Vec<Value>>,
     said: Mutex<Vec<String>>,
+    prompts: Mutex<Vec<String>>,
 }
 type W = State<Arc<World>>;
-async fn chat(State(w): W) -> Json<Value> {
+async fn chat(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     w.asked.fetch_add(1, Ordering::SeqCst);
+    w.prompts.lock().unwrap().push(b["messages"][0]["content"].as_str().unwrap_or_default().into());
     Json(json!({"choices": [{"message": {"content": w.answer.lock().unwrap().clone()}}]}))
 }
 async fn stt(State(w): W) -> Json<Value> {
@@ -146,9 +148,9 @@ async fn stack() -> Stack {
         TOKEN.into(),
     ))
     .await;
-    let pack = include_str!("../../../packs/garments.json");
+    let packs = [include_str!("../../../packs/garments.json"), include_str!("../../../packs/jewellery.json")];
     let kyc = Arc::new(Kyc::new(db(), None));
-    let a = Arc::new(Assistant::new(
+    let a = Arc::new(Assistant::with_packs(
         Ports {
             llm: Arc::new(Endpoint::new(&out, "m", None, 5)),
             knowledge: Arc::new(Peer::new(&know, TOKEN)),
@@ -158,7 +160,7 @@ async fn stack() -> Stack {
             codes: Arc::new(Code),
             kyc: kyc.clone(),
         },
-        pack,
+        &packs,
     ).unwrap());
     let store = db();
     let pairing = Arc::new(Pairing::new(store.clone()));
@@ -988,5 +990,98 @@ async fn buyers_without_gst_can_say_so() {
         k.start(&shop, who, "d").unwrap();
         k.answer(&shop, who, said, "d").await.unwrap();
         assert_eq!(k.get(&shop, who).unwrap().unwrap().check, Check::NoGst, "{said}");
+    }
+}
+
+// ---------- jewellery (retail, orders on the website) ----------
+impl Stack {
+    async fn ask_jewel(&self, text: &str, model: &str) -> Reply {
+        *self.w.answer.lock().unwrap() = model.into();
+        self.a.customer_for(Some("jewellery"), &t("silveram"), "+91", text, text).await.unwrap()
+    }
+    async fn silver_catalogue(&self) {
+        let csv = "product,price,category,description\n\
+            Silver Frame,999,Devotional frames,Lakshmi and Ganesha devotional frame\n\
+            Peacock Ring,12999,Statement rings,Peacock-inspired statement ring\n\
+            Shiv Locket,4999,Lockets,Round Shiv locket with trishul\n";
+        let r = self.post(format!("{}/v1/silveram/docs", self.know), json!({"id": "cat", "title": "Catalogue", "csv": csv})).await;
+        assert!(r.status().is_success());
+    }
+}
+#[tokio::test]
+async fn jewellery_answers_from_its_catalogue_with_its_own_trade() {
+    let s = stack().await;
+    s.silver_catalogue().await;
+    let r = s.ask_jewel("peacock ring price?", "The Peacock Ring is ₹12,999.").await;
+    assert_eq!((r.text.as_str(), r.needs_human, r.trace.outcome.as_str()), ("The Peacock Ring is ₹12,999.", false, "passed"));
+    let system = s.w.prompts.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(system.contains("silver jewellery"), "{system}");
+    let garments = s.ask("peacock ring price?", "x").await.trace.contract;
+    assert_ne!(r.trace.contract, garments, "each trade has its own contract version");
+}
+#[tokio::test]
+async fn jewellery_never_claims_what_the_shop_has_not_verified() {
+    let s = stack().await;
+    s.silver_catalogue().await;
+    for model in ["The Shiv Locket is ₹4,999 and hallmarked.", "Shiv Locket is 925 sterling silver, ₹4,999.",
+                  "The Shiv Locket weighs 10 grams.", "Shiv Locket ₹4,999, free delivery.", "Shiv Locket is ₹3,999 today."] {
+        let r = s.ask_jewel("shiv locket details?", model).await;
+        assert_ne!(r.trace.outcome, "passed", "{model} -> {}", r.text);
+        assert!(!r.text.contains("hallmark") && !r.text.contains("925") && !r.text.contains("gram") && !r.text.contains("free"), "{}", r.text);
+    }
+}
+#[tokio::test]
+async fn a_jewellery_order_points_to_the_website_without_kyc() {
+    let s = stack().await;
+    s.silver_catalogue().await;
+    let r = s.ask_jewel("I want to order the silver frame", "The Silver Frame is ₹999.").await;
+    assert!(r.text.starts_with("The Silver Frame is ₹999.") && r.text.contains("www.silveram.in") && r.text.contains("cash on delivery"), "{}", r.text);
+    assert!(!r.text.contains("GST"), "retail buyers are not asked for GST: {}", r.text);
+    assert!(r.needs_human && r.owner_note.as_deref().unwrap_or("").contains("wants to buy"));
+    let rows: Value = reqwest::Client::new().get(format!("{}/v1/silveram/kyc", s.desk)).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(0), "no KYC started");
+    // The next message is answered normally, not taken as a KYC answer.
+    let next = s.ask_jewel("peacock ring price?", "The Peacock Ring is ₹12,999.").await;
+    assert_eq!(next.text, "The Peacock Ring is ₹12,999.");
+}
+#[tokio::test]
+async fn the_trade_travels_over_http_and_unknown_trades_use_the_default() {
+    let s = stack().await;
+    s.silver_catalogue().await;
+    *s.w.answer.lock().unwrap() = "The Silver Frame is ₹999.".into();
+    let jewel: Value = s.post(format!("{}/v1/silveram/customer", s.desk),
+        json!({"from": "+91", "text": "silver frame order karna hai", "message_id": "h1", "trade": "jewellery"})).await.json().await.unwrap();
+    assert!(jewel["text"].as_str().unwrap().contains("www.silveram.in"), "{jewel}");
+    let old: Value = s.post(format!("{}/v1/silveram/customer", s.desk),
+        json!({"from": "+92", "text": "silver frame order karna hai", "message_id": "h2"})).await.json().await.unwrap();
+    assert!(old["text"].as_str().unwrap().contains("GST number"), "no trade = garments, as before: {old}");
+    let odd: Value = s.post(format!("{}/v1/silveram/customer", s.desk),
+        json!({"from": "+93", "text": "silver frame price?", "message_id": "h3", "trade": "bakery"})).await.json().await.unwrap();
+    assert_eq!(odd["text"], "The Silver Frame is ₹999.");
+}
+#[test]
+fn packs_parse() {
+    for p in [include_str!("../../../packs/garments.json"), include_str!("../../../packs/jewellery.json")] {
+        assert!(serde_json::from_str::<Value>(p).is_ok());
+    }
+}
+#[tokio::test]
+async fn jewellery_may_say_what_the_store_info_says_and_nothing_more() {
+    let s = stack().await;
+    s.silver_catalogue().await;
+    // The relevant lines of client-whatsapp-agent/data/silveram_store_info.txt.
+    let info = "Payment: Cash on delivery is available across India. You pay the delivery partner in cash when the parcel arrives. UPI and debit or credit card payments are coming soon. The team may call to confirm a cash on delivery order.\nMaterial and purity (is it real silver?): Silveram jewellery is 925 sterling silver, which is 92.5% silver mixed with other metals for strength.\nReturn policy: There is no return. Items cannot be returned once they are ordered and delivered. Please check the product details and ask the team any questions before ordering. If a parcel arrives damaged or differs from your order, contact Silveram on WhatsApp promptly with your order reference and photos, and keep the product and its packaging.";
+    let r = s.post(format!("{}/v1/silveram/docs", s.know), json!({"id": "store-info", "title": "Store information", "text": info})).await;
+    assert!(r.status().is_success());
+    for (q, model) in [("is it real silver?", "Silveram jewellery is 925 sterling silver, which is 92.5% silver."),
+                       ("can I return it?", "Items cannot be returned once they are ordered and delivered.")] {
+        let r = s.ask_jewel(q, model).await;
+        assert_eq!((r.text.as_str(), r.trace.outcome.as_str()), (model, "passed"), "{q}: {:?}", r.trace);
+    }
+    for (q, model) in [("is it hallmarked?", "Yes, it is hallmarked 925 sterling silver."),
+                       ("is it pure silver?", "Yes, it is pure silver."),
+                       ("can I exchange it?", "You can exchange it within 7 days."),
+                       ("refund?", "Yes, we give a full refund.")] {
+        assert_ne!(s.ask_jewel(q, model).await.trace.outcome, "passed", "{model}");
     }
 }
