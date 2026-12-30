@@ -96,7 +96,7 @@ def _waiting(t: Tenant, now: datetime, unread: list) -> list[dict]:
     source("Messages", "messages", lambda: _messages(t, now))
     if t.business_type == "real_estate":
         source("Visit requests", "leads", lambda: [("now", *_two(
-            _scalar("SELECT count(*), min(created_at) FROM approvals WHERE tenant_id=? AND status='pending'", t.id),
+            _scalar("SELECT count(*), min(created_at) FROM approvals WHERE tenant_id=? AND status='pending' AND thread_id NOT LIKE '%:dash-%'", t.id),
             "Visit requests to approve", "The customer is waiting for a yes or no."))])
         source("Hot leads", "leads", lambda: [("today", *_hot(t, fortnight))])
     source("Campaigns", "", lambda: [
@@ -111,7 +111,8 @@ def _waiting(t: Tenant, now: datetime, unread: list) -> list[dict]:
         "Repeated questions with an answer to approve", "Approve once, and the assistant answers the same way every time.")),
         ("soon", *_two(_scalar("SELECT count(*), NULL FROM answers WHERE tenant=? AND approved=1 AND updated<=?", t.id,
                                int(now.timestamp()) - business.APPROVAL_DAYS * 86400),
-                       "Saved answers to check again", "They're 30 days old, so the assistant stopped using them. Approve them again if they still hold."))])
+                       "Saved answers to check again",
+                       f"They're {business.APPROVAL_DAYS} days old, so the assistant stopped using them. Approve them again if they still hold."))])
     if t.uses_services and services.enabled():  # a shop set up before the services are switched on has no task list yet
         source("Tasks", "", lambda: _tasks(t))
     out.sort(key=lambda w: (LEVELS.index(w["level"]), w["since"] or "~"))
@@ -123,7 +124,7 @@ def _two(row: tuple, title: str, why: str) -> tuple:
 
 
 def _hot(t: Tenant, since: str) -> tuple:
-    return _two(_scalar("""SELECT count(*), min(updated_at) FROM leads l WHERE tenant_id=? AND band='Hot' AND outcome IS NULL AND updated_at>=?
+    return _two(_scalar("""SELECT count(*), min(updated_at) FROM leads l WHERE tenant_id=? AND band='Hot' AND outcome IS NULL AND updated_at>=? AND thread_id NOT LIKE '%:dash-%'
         AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.thread_id=l.thread_id AND a.status='confirmed')
         AND NOT EXISTS(SELECT 1 FROM approvals p WHERE p.thread_id=l.thread_id AND p.status='pending')""", t.id, since),
         "Hot leads without a visit", "Call them, then mark each one good or not a fit.")

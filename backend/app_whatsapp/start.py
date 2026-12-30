@@ -293,6 +293,8 @@ def start_routes(current_tenant: Callable, require_platform: Callable, handle_cu
             raise HTTPException(400, "Not JSON")
         if not isinstance(update, dict):
             raise HTTPException(400, "Not a Telegram update")
+        if update.get("update_id") is not None and not db.claim_message(f"tg:manager:{update['update_id']}"):
+            return {"ok": True}  # Telegram delivered this one already
 
         def work():
             try:

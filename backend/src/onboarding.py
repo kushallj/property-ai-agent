@@ -426,6 +426,7 @@ def by_telegram_code(code: str) -> Optional[str]:
 def forget_telegram_user(user_id: int) -> None:
     with db.connect() as conn:
         conn.execute("UPDATE onboarding SET telegram_user = NULL WHERE telegram_user = ?", (user_id,))
+        conn.execute("UPDATE onboarding SET telegram_code_by = NULL WHERE telegram_code_by = ?", (user_id,))
 
 
 def by_telegram_user(user_id: int) -> Optional[str]:

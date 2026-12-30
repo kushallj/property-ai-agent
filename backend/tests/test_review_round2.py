@@ -88,7 +88,8 @@ def test_typing_a_meta_number_in_platform_takes_it_off_kapso(client, temp_db, mo
     ({}, True), ({"status": "no-answer"}, True), ({"CallStatus": "in-progress", "DialCallStatus": "no-answer"}, True),
     ({"CallStatus": "completed"}, False), ({"DIALSTATUS": "ANSWER"}, False), ({"status": "ringing"}, False),
     ({"event": "call.missed"}, True), ({"status": "BUSY"}, True), ({"event": "incoming_call"}, True), ({"status": "hangup"}, True),
-    ({"DialCallStatus": "completed", "Status": "busy"}, False)])
+    ({"DialCallStatus": "completed", "Status": "busy"}, False), ({"event": "call.answered"}, False), ({"event": "call.missed", "status": "completed"}, True),
+    ({"status": "answered_by_agent"}, False)])
 def test_missed_or_answered_is_read_from_the_dialled_leg(payload, missed):
     assert missed_calls.was_missed(payload) is missed
 
@@ -157,12 +158,14 @@ def test_a_telegram_reply_that_may_have_gone_out_is_not_sent_twice(client, temp_
     assert not again["can_reply"] and "may already have reached them" in again["blocked"]
 
 
-def test_showing_the_qr_again_doesnt_strand_an_owner_who_already_scanned(client, temp_db, manager):
+def test_an_owner_whose_code_was_replaced_scans_again_and_their_bot_connects(client, temp_db, manager):
     body, _ = setup_shop(client)
     t = tenancy.get(body["tenant"])
     scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
-    telegram_bots.links(t)  # someone pressed the Telegram button again
-    assert made_bot(42, "balaji_bot") == t.id
+    fresh = telegram_bots.links(t)["start"].split("ob-")[1]  # someone pressed the Telegram button again
+    assert made_bot(42, "balaji_bot") is None and "Scan the Telegram QR code" in manager.calls[-1][2]["text"]
+    assert scan(fresh, 42) == t.id  # the bot they already made is connected; no second bot
+    assert tenancy.get(t.id).telegram_bot_username == "balaji_bot" and "Done! @balaji_bot" in manager.calls[-1][2]["text"]
 
 
 def test_an_unmatched_bot_and_a_second_bot_are_explained_to_the_person(client, temp_db, manager):
@@ -190,3 +193,35 @@ def test_telegram_webhooks_refuse_a_body_that_isnt_an_update(client, temp_db, mo
     tenancy.update(t.id, telegram_bot_token="55:bot")
     assert tg(client, "/telegram/manager", [], telegram_bots.manager_secret()).status_code == 400
     assert tg(client, f"/telegram/bot/{t.id}", [], telegram_bots._secret(t.id)).status_code == 400
+
+
+def test_a_new_code_cuts_off_whoever_scanned_the_old_one(client, temp_db, manager):
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 66)  # someone else got there first
+    telegram_bots.links(t)  # the owner asks for a new code
+    assert made_bot(66, "not_theirs_bot") is None and not tenancy.get(t.id).telegram_bot_token
+    assert "Scan the Telegram QR code" in manager.calls[-1][2]["text"]
+
+
+def test_a_repeated_manager_update_is_handled_once(client, temp_db, manager, monkeypatch):
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "tg-secret")
+    update = {"update_id": 501, "managed_bot": {"user": {"id": 5}, "bot": {"id": 9, "username": "stray_bot"}}}
+    tg(client, "/telegram/manager", update, telegram_bots.manager_secret())
+    tg(client, "/telegram/manager", update, telegram_bots.manager_secret())
+    assert sum(1 for c in manager.calls if c[1] == "sendMessage") == 1
+
+
+def test_an_old_onboarding_table_gets_the_new_column(temp_db):
+    with db.connect() as conn:
+        assert "telegram_code_by" in {r[1] for r in conn.execute("PRAGMA table_info(onboarding)")}
+        conn.execute("ALTER TABLE onboarding DROP COLUMN telegram_code_by")
+        db._migrate(conn)
+        assert "telegram_code_by" in {r[1] for r in conn.execute("PRAGMA table_info(onboarding)")}
+
+
+def test_test_chats_are_left_out_of_today(client, temp_db):
+    t, key = tenancy.create("Singh Properties", business_type="real_estate")
+    db.add_approval("GH78", f"{t.id}:dash-abc", "Site visit", t.id)
+    waiting = client.get("/today", headers={"X-API-Key": key}).json()["waiting"]
+    assert not any(w["title"] == "Visit requests to approve" for w in waiting)

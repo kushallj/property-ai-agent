@@ -15,6 +15,7 @@ Pages: /admin (broker campaign dashboard), /platform (add and manage brokers), /
 /office (the business's agents at their desks). Quick-start, Kapso, Telegram and missed-call routes are in start.py.
 """
 import asyncio
+import contextlib
 import csv
 import hashlib
 import io
@@ -294,15 +295,11 @@ def handle_decision(t: Tenant, code: str, approve: bool, reason: str = "") -> di
     if not approval or approval["status"] != "pending":
         raise HTTPException(404, f"No pending approval {code}")
     thread_id = approval["thread_id"]
-    with _locks[thread_id]:
+    with _locks[thread_id], (notify.owner_alerts_off() if inbox.is_test(thread_id) else contextlib.nullcontext()):
         db.decide_approval(code, "approved" if approve else "declined")
         result = resume(graph(), thread_id, approve, reason, tenant=t.id)
         if result.pending:  # agent immediately proposed another booking
-            if inbox.is_test(thread_id):
-                with notify.owner_alerts_off():
-                    request_approval(t, thread_id)
-            else:
-                request_approval(t, thread_id)
+            request_approval(t, thread_id)
     local = thread_id.split(":", 1)[-1]
     told = False
     if result.reply and local.startswith("wa-"):

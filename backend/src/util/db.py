@@ -147,6 +147,9 @@ CREATE TABLE IF NOT EXISTS onboarding (
     kapso_customer_id TEXT, setup_link_id TEXT, setup_link_url TEXT, telegram_code TEXT, telegram_user INTEGER,
     telegram_code_by INTEGER  -- who scanned the current Telegram code; nobody else can use it
 );
+CREATE TABLE IF NOT EXISTS telegram_unmatched_bots (  -- made before its maker's code was matched; connected when they scan again
+    user_id INTEGER PRIMARY KEY, bot_id INTEGER, username TEXT, at TEXT
+);
 CREATE TABLE IF NOT EXISTS missed_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, phone TEXT, day TEXT, outcome TEXT, at TEXT,
     UNIQUE (tenant_id, phone, day)
@@ -158,6 +161,7 @@ CREATE TABLE IF NOT EXISTS webhook_events (id TEXT PRIMARY KEY, at TEXT);
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
+    "onboarding": {"telegram_code_by": "INTEGER"},
     "answers": {"kind": "TEXT"},  # 'profile': hours, address, payment, links from setup; not cleared by catalogue changes
     "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT", "telegram_bot_token": "TEXT",
                 "telegram_bot_username": "TEXT"},

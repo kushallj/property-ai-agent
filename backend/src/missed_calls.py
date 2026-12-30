@@ -33,7 +33,8 @@ PHONE_FIELDS = ("caller", "from", "From", "CallFrom", "caller_number", "callerNu
                 "msisdn", "phone", "mobile", "caller_id", "CallerId", "source_number", "cli")
 # The dialled leg's status says more than the whole call's: "CallStatus=completed, DialCallStatus=no-answer" was missed
 STATUS_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status", "status", "Status", "call_status", "CallStatus", "callStatus", "event")
-ANSWERED = re.compile(r"(?i)^(answered|answer|completed|connected|in[\s_-]?progress|success|ringing|initiated|queued)$")
+ANSWERED = re.compile(r"(?i)(?<![a-z])(answered|answer|completed|connected|in[\s_-]?progress|success|ringing|initiated|queued)(?![a-z])")
+DIAL_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status")
 MISSED = re.compile(r"(?i)no[\s_-]?answer|not[\s_-]?answered|unanswered|missed|busy|failed|cancel+ed|rejected|declined|abandon")
 
 
@@ -63,12 +64,16 @@ def caller_from(payload: dict) -> Optional[str]:
 
 
 def was_missed(payload: dict) -> bool:
-    """Read the most specific status present (the dialled leg first). A missed-call number sends no status at all, and a
-    status this doesn't know counts as missed, as before. Only a status that says answered or still going isn't missed."""
-    status = next((str(payload[f]) for f in STATUS_FIELDS if payload.get(f)), "")
-    if not status or MISSED.search(status):
+    """The dialled leg's status decides when it's there ("CallStatus=completed, DialCallStatus=no-answer" was missed).
+    Otherwise a missed word in any status field means missed, an answered word means answered, and anything else,
+    or no status at all (a missed-call number sends none), counts as missed."""
+    dial = next((str(payload[f]) for f in DIAL_FIELDS if payload.get(f)), "")
+    if dial:
+        return bool(MISSED.search(dial)) or not ANSWERED.search(dial)
+    statuses = [str(payload[f]) for f in STATUS_FIELDS if payload.get(f)]
+    if any(MISSED.search(x) for x in statuses):
         return True
-    return not ANSWERED.search(status)
+    return not any(ANSWERED.search(x) for x in statuses)
 
 
 def _in_window(tenant_id: str, phone: str, now: datetime) -> bool:
