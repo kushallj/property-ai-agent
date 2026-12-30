@@ -352,3 +352,12 @@ def test_an_answer_that_isnt_telegrams_is_treated_as_maybe_sent(client, temp_db,
     t = tenancy.update(t.id, telegram_bot_token="55:bot")
     monkeypatch.setattr(telegram_bots.httpx, "post", lambda url, json=None, **kw: httpx.Response(200, text="<html>proxy</html>"))
     assert telegram_bots.deliver(t, "88", "Hi") == ("unknown", "")
+
+
+def test_a_missed_telegram_step_after_the_test_asks_for_one_more_try(client, temp_db):
+    body, _ = setup_shop(client)
+    onboarding.mark(body["tenant"], "test")  # tried before any channel
+    tenancy.update(body["tenant"], telegram_bot_token="55:bot")  # connected, but the step wasn't ticked
+    assert onboarding.progress(body["tenant"])["next"] == "test" and not onboarding.progress(body["tenant"])["live"]
+    r = client.post(f"/platform/onboarding/{body['tenant']}/try", headers=PLATFORM, json={"message": "What are your timings?"})
+    assert r.json()["progress"]["live"]

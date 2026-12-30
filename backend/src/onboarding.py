@@ -377,14 +377,14 @@ def mark(tenant_id: str, step: str) -> dict:
     opened = False
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")  # two steps finishing together must both be kept, and the office opens once
-        row = conn.execute("SELECT steps, live_at FROM onboarding WHERE tenant_id = ?", (tenant_id,)).fetchone()
+        row = conn.execute("SELECT steps, live_at, started_at FROM onboarding WHERE tenant_id = ?", (tenant_id,)).fetchone()
         if not row:
             raise KeyError(tenant_id)
         steps = json.loads(row["steps"] or "{}")
         steps.setdefault(step, _now())
         t = tenancy.get(tenant_id)
         if t and t.telegram_bot_token:  # connected earlier, when the step couldn't be ticked
-            steps.setdefault("telegram", row["live_at"] or _now())
+            steps.setdefault("telegram", row["live_at"] or row["started_at"])
         if not row["live_at"] and "test" in steps and ("whatsapp" in steps or "telegram" in steps):
             steps.setdefault("live", _now())
             opened = True
@@ -451,13 +451,16 @@ def progress(tenant_id: str) -> dict:
         raise KeyError(tenant_id)
     steps = json.loads(row["steps"] or "{}")
     t = tenancy.get(tenant_id)
-    if t and t.telegram_bot_token and "telegram" not in steps:  # connected, but the step couldn't be ticked at the time;
-        steps["telegram"] = row["live_at"] or row["started_at"]   # shown as done here, and stored by the next mark()
+    unstored = bool(t and t.telegram_bot_token and "telegram" not in steps)  # connected, but the step couldn't be ticked then
+    if unstored:
+        steps["telegram"] = row["live_at"] or row["started_at"]  # shown as done here, and stored by the next mark()
     started = datetime.fromisoformat(row["started_at"])
     end = datetime.fromisoformat(row["live_at"]) if row["live_at"] else now_ist()
     nxt = next((s for s in STEPS if s not in steps and s not in OPTIONAL and s != "live"), None)
     if nxt == "whatsapp" and "telegram" in steps:
         nxt = "test" if "test" not in steps else None
+    if unstored and not row["live_at"]:
+        nxt = "test"  # one more try of the assistant stores the step and opens the office
     return {"tenant": tenant_id, "steps": [{"step": s, "done_at": steps.get(s), "optional": s in OPTIONAL} for s in STEPS],
             "next": nxt, "live": bool(row["live_at"]), "started_at": row["started_at"], "live_at": row["live_at"],
             "seconds": max(0, int((end - started).total_seconds())), "language": row["language"] or "en",
