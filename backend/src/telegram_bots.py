@@ -54,10 +54,16 @@ def call(token: str, method: str, body: Optional[dict] = None) -> Any:
     except httpx.HTTPError as exc:
         logger.error("Telegram %s failed: %s", method, type(exc).__name__)
         raise TelegramError("Couldn't reach Telegram. Please try again.")
-    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-    if not data.get("ok"):
+    try:
+        data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict) or not data.get("ok"):
+        data = data if isinstance(data, dict) else {}
         logger.error("Telegram %s refused: %s", method, str(data.get("description"))[:200])
-        raise TelegramError(f"Telegram refused it: {data.get('description') or r.status_code}", 400)
+        # Telegram down, busy or behind a broken proxy is worth trying again; a plain refusal isn't
+        busy = r.status_code >= 500 or r.status_code == 429 or not data
+        raise TelegramError(f"Telegram refused it: {data.get('description') or r.status_code}", 502 if busy else 400)
     return data.get("result")
 
 
@@ -125,9 +131,12 @@ def _connect(tenant_id: str, bot: dict, owner_chat: Optional[int]) -> tenancy.Te
     call(token, "setWebhook", {"url": f"{public_url()}/telegram/bot/{tenant_id}", "secret_token": _secret(tenant_id),
                                "allowed_updates": ["message"]})
     t = tenancy.update(tenant_id, telegram_bot_token=token, telegram_bot_username=bot.get("username"))
-    onboarding.save(tenant_id, telegram_code=None)  # the code has done its job
-    if onboarding.get(tenant_id):
-        onboarding.mark(tenant_id, "telegram")
+    try:  # the bot works from here on; the owner still hears so even if the setup record can't be updated
+        onboarding.save(tenant_id, telegram_code=None)  # the code has done its job
+        if onboarding.get(tenant_id):
+            onboarding.mark(tenant_id, "telegram")
+    except Exception:
+        logger.exception("Telegram bot connected for %s, but the setup steps weren't updated", tenant_id)
     if owner_chat:
         try:
             call(os.environ["TELEGRAM_MANAGER_BOT_TOKEN"], "sendMessage", {
@@ -183,6 +192,7 @@ def on_manager_update(update: dict) -> Optional[str]:
                     continue
                 logger.error("Couldn't connect the new bot for %s: %s", tid, exc.detail)
             except Exception:
+                unreachable = False  # our side failed: scanning again won't help
                 logger.exception("Couldn't connect the new bot for %s", tid)
             break
         saved = tenancy.get(tid)

@@ -303,3 +303,19 @@ def test_a_refused_connect_is_not_retried_and_says_not_to_make_another_bot(clien
     monkeypatch.setattr(telegram_bots.httpx, "post", refuse)
     assert made_bot(42, "balaji_bot") is None and len(tries) == 1
     assert "don't make another bot" in manager.calls[-1][2]["text"]
+
+
+def test_telegram_busy_or_down_is_retried(client, temp_db, manager, monkeypatch):
+    monkeypatch.setattr(telegram_bots, "RETRY_SECONDS", 0)
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    real, left = manager.post, {"n": 1}
+
+    def busy(url, json=None, **kw):
+        if url.endswith("/getManagedBotToken") and left["n"]:
+            left["n"] -= 1
+            return httpx.Response(429, json={"ok": False, "error_code": 429, "description": "Too Many Requests"})
+        return real(url, json=json, **kw)
+    monkeypatch.setattr(telegram_bots.httpx, "post", busy)
+    assert made_bot(42, "balaji_bot") == t.id
