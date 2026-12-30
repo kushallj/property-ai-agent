@@ -35,7 +35,7 @@ PHONE_FIELDS = ("caller", "from", "From", "CallFrom", "caller_number", "callerNu
 STATUS_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status", "status", "Status", "call_status", "CallStatus", "callStatus", "event")
 ANSWERED = re.compile(r"(?i)(?<![a-z])(answered|answer|completed|connected|in[\s_-]?progress|success|ringing|initiated|queued)(?![a-z])")
 DIAL_FIELDS = ("DialCallStatus", "DIALSTATUS", "dial_status")
-MISSED = re.compile(r"(?i)no[\s_-]?answer|not[\s_-]?answered|unanswered|missed|busy|failed|cancel+ed|rejected|declined|abandon")
+MISSED = re.compile(r"(?i)(?<![a-z])(?:not|no|un)[\s_-]?(?:connected|completed|picked|reached|answer)|time[\s_-]?out|timed[\s_-]?out|no[\s_-]?answer|not[\s_-]?answered|unanswered|missed|busy|failed|cancel+ed|rejected|declined|abandon")
 
 
 def _key() -> bytes:

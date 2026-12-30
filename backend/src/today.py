@@ -22,7 +22,7 @@ MIN_DECISIONS = 20  # fewer than this says little
 # label, does it apply to every business?, is more of it good?, SQL giving (day, count). Times are stored in IST.
 _NUMBERS = (
     ("New leads", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM leads WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
-    ("Visits booked", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM appointments WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
+    ("Visits booked", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM appointments WHERE tenant_id=? AND d BETWEEN ? AND ? AND thread_id NOT LIKE '%:dash-%' GROUP BY d"),
     ("Messages that needed you", True, False, "SELECT substr(received_at,1,10) d, count(*) FROM inbox WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
     ("Campaign replies", True, True, "SELECT substr(r.replied_at,1,10) d, count(*) FROM campaign_recipients r JOIN campaigns c ON c.id=r.campaign_id "
                                      "WHERE c.tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),

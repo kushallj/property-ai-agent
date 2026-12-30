@@ -89,7 +89,8 @@ def test_typing_a_meta_number_in_platform_takes_it_off_kapso(client, temp_db, mo
     ({"CallStatus": "completed"}, False), ({"DIALSTATUS": "ANSWER"}, False), ({"status": "ringing"}, False),
     ({"event": "call.missed"}, True), ({"status": "BUSY"}, True), ({"event": "incoming_call"}, True), ({"status": "hangup"}, True),
     ({"DialCallStatus": "completed", "Status": "busy"}, False), ({"event": "call.answered"}, False), ({"event": "call.missed", "status": "completed"}, True),
-    ({"status": "answered_by_agent"}, False)])
+    ({"status": "answered_by_agent"}, False), ({"status": "Not Connected"}, True), ({"status": "call_not_answer"}, True),
+    ({"status": "answer_timeout"}, True), ({"CallStatus": "not-completed"}, True)])
 def test_missed_or_answered_is_read_from_the_dialled_leg(payload, missed):
     assert missed_calls.was_missed(payload) is missed
 
@@ -225,3 +226,24 @@ def test_test_chats_are_left_out_of_today(client, temp_db):
     db.add_approval("GH78", f"{t.id}:dash-abc", "Site visit", t.id)
     waiting = client.get("/today", headers={"X-API-Key": key}).json()["waiting"]
     assert not any(w["title"] == "Visit requests to approve" for w in waiting)
+
+
+def test_a_kept_bot_only_connects_to_the_business_it_was_made_for(client, temp_db, manager):
+    a, _ = setup_shop(client)
+    b, _ = setup_shop(client, text="Kanak Jewellers\nKarol Bagh, Delhi\nCall 9811099999")
+    ta, tb = tenancy.get(a["tenant"]), tenancy.get(b["tenant"])
+    scan(telegram_bots.links(ta)["start"].split("ob-")[1], 42)
+    telegram_bots.links(ta)  # A's code replaced before 42 tapped
+    made_bot(42, "balaji_bot")
+    made_bot(42, "balaji_bot")  # the same bot, told twice
+    assert sum(1 for c in manager.calls if "couldn't tell" in str(c[2].get("text"))) == 1
+    assert scan(telegram_bots.links(tb)["start"].split("ob-")[1], 42) is None  # B's code: the kept bot isn't B's
+    assert not tenancy.get(tb.id).telegram_bot_token and manager.calls[-1][2]["reply_markup"]["keyboard"]
+
+
+def test_test_chat_visits_are_not_counted_as_booked(client, temp_db):
+    t, _ = tenancy.create("Singh Properties", business_type="real_estate")
+    with db.connect() as conn:
+        conn.execute("INSERT INTO appointments (thread_id, tenant_id, status, created_at) VALUES (?,?,?,?)",
+                     (f"{t.id}:dash-x", t.id, "confirmed", office.now_ist().isoformat()))
+    assert next(d for d in office.view(t)["desks"] if d["key"] == "visits")["today"] == 0

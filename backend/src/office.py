@@ -49,7 +49,7 @@ def view(t: Tenant, now: Optional[datetime] = None) -> dict:
     waiting = read("Messages", lambda: _one("SELECT count(*) FROM inbox WHERE tenant_id=? AND state='open'", t.id)) or 0
     leads = read("Leads", lambda: _one("SELECT count(*) FROM leads WHERE tenant_id=? AND substr(created_at,1,10)=? AND thread_id NOT LIKE '%:dash-%'", t.id, day))
     hot = read("Hot leads", lambda: _one("SELECT count(*) FROM leads WHERE tenant_id=? AND band='Hot' AND substr(updated_at,1,10)=? AND thread_id NOT LIKE '%:dash-%'", t.id, day)) or 0
-    visits = read("Visits", lambda: _one("SELECT count(*) FROM appointments WHERE tenant_id=? AND substr(created_at,1,10)=?", t.id, day))
+    visits = read("Visits", lambda: _one("SELECT count(*) FROM appointments WHERE tenant_id=? AND substr(created_at,1,10)=? AND thread_id NOT LIKE '%:dash-%'", t.id, day))
     approvals = read("Approvals", lambda: _one("SELECT count(*) FROM approvals WHERE tenant_id=? AND status='pending' AND thread_id NOT LIKE '%:dash-%'", t.id)) or 0
     calls = read("Missed calls", lambda: missed_calls.today(t.id, now)["messaged"])
     missed_total = read("Missed calls", lambda: missed_calls.today(t.id, now)["missed"]) or 0
