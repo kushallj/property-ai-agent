@@ -484,6 +484,12 @@ def claim_message(message_id: str) -> bool:
     return claimed
 
 
+def release_message(message_id: str) -> None:
+    """Undo a claim whose work failed, so the next delivery of the same thing is handled."""
+    with connect() as conn:
+        conn.execute("DELETE FROM processed_messages WHERE message_id = ?", (message_id,))
+
+
 # ---------- routines ----------
 def routine_ran(routine: str, period: str) -> bool:
     with connect() as conn:

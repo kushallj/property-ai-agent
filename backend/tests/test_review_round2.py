@@ -256,3 +256,22 @@ def test_the_morning_briefing_leaves_out_test_chats(client, temp_db):
     assert routines._briefing_check(office.now_ist(), tenancy.get(t.id)) == []
     db.add_approval("LM12", f"{t.id}:wa-919800004521", "Site visit", t.id)
     assert len(routines._briefing_check(office.now_ist(), tenancy.get(t.id))[0]["pending"]) == 1
+
+
+def test_a_bot_whose_first_connect_failed_is_connected_by_telegrams_second_notice(client, temp_db, manager, monkeypatch):
+    body, _ = setup_shop(client)
+    t = tenancy.get(body["tenant"])
+    scan(telegram_bots.links(t)["start"].split("ob-")[1], 42)
+    real = manager.post
+
+    def flaky(url, json=None, **kw):
+        if url.endswith("/getManagedBotToken") and not getattr(flaky, "failed", False):
+            flaky.failed = True
+            raise httpx.ConnectTimeout("slow")
+        return real(url, json=json, **kw)
+    monkeypatch.setattr(telegram_bots.httpx, "post", flaky)
+    with pytest.raises(telegram_bots.TelegramError):
+        made_bot(42, "balaji_bot")
+    service_message = {"message": {"from": {"id": 42}, "chat": {"id": 42, "type": "private"},
+                                   "managed_bot_created": {"bot": {"id": 1042, "username": "balaji_bot"}}}}
+    assert telegram_bots.on_manager_update(service_message) == t.id

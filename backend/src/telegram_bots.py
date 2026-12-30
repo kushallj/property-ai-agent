@@ -164,7 +164,11 @@ def on_manager_update(update: dict) -> Optional[str]:
                 except TelegramError:
                     pass
             return None
-        _connect(tid, bot, user.get("id"))
+        try:
+            _connect(tid, bot, user.get("id"))
+        except TelegramError:
+            db.release_message(f"tg:newbot:{bot['id']}")  # Telegram's second notice for this bot tries again
+            raise
         return tid
     text = (msg.get("text") or "").strip()
     m = re.fullmatch(r"/start\s+ob-([A-Za-z0-9]{6,20})", text)
