@@ -12,9 +12,7 @@ show the office filling up and how long the whole thing took.
 from __future__ import annotations
 
 import json
-import logging
 import re
-import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,8 +22,6 @@ from urllib.parse import quote
 from src import business, tenancy
 from src.util import db
 from src.util.india import now_ist, parse_inr
-
-logger = logging.getLogger(__name__)
 
 STEPS = ("profile", "team", "whatsapp", "telegram", "test", "live")
 OPTIONAL = {"telegram"}  # live needs WhatsApp or Telegram, not both
@@ -388,7 +384,7 @@ def mark(tenant_id: str, step: str) -> dict:
         steps.setdefault(step, _now())
         t = tenancy.get(tenant_id)
         if t and t.telegram_bot_token:  # connected earlier, when the step couldn't be ticked
-            steps.setdefault("telegram", _now())
+            steps.setdefault("telegram", row["live_at"] or _now())
         if not row["live_at"] and "test" in steps and ("whatsapp" in steps or "telegram" in steps):
             steps.setdefault("live", _now())
             opened = True
@@ -455,11 +451,8 @@ def progress(tenant_id: str) -> dict:
         raise KeyError(tenant_id)
     steps = json.loads(row["steps"] or "{}")
     t = tenancy.get(tenant_id)
-    if t and t.telegram_bot_token and "telegram" not in steps:  # connected, but the step couldn't be ticked at the time
-        try:
-            return mark(tenant_id, "telegram")
-        except sqlite3.Error:
-            logger.exception("Couldn't tick the Telegram step for %s", tenant_id)
+    if t and t.telegram_bot_token and "telegram" not in steps:  # connected, but the step couldn't be ticked at the time;
+        steps["telegram"] = row["live_at"] or row["started_at"]   # shown as done here, and stored by the next mark()
     started = datetime.fromisoformat(row["started_at"])
     end = datetime.fromisoformat(row["live_at"]) if row["live_at"] else now_ist()
     nxt = next((s for s in STEPS if s not in steps and s not in OPTIONAL and s != "live"), None)

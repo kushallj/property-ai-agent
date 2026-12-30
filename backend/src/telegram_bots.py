@@ -70,7 +70,7 @@ def call(token: str, method: str, body: Optional[dict] = None) -> Any:
             raise TelegramError(detail, 400, retry_after=max(0.0, min(float(wait), 15.0)) if ok else RETRY_SECONDS)
         if r.status_code >= 500:  # down or a gateway error: it may or may not have gone through
             raise TelegramError(detail, 502, retry_after=RETRY_SECONDS)
-        if not data and r.status_code < 400:  # an answer that isn't Telegram's: it may have gone through, so don't send again
+        if not data and 200 <= r.status_code < 300:  # an answer that isn't Telegram's: it may have gone through, so don't send again
             raise TelegramError(detail, 502)
         raise TelegramError(detail, 400)
     return data.get("result")
