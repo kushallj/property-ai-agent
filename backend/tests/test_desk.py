@@ -170,6 +170,8 @@ def test_today_says_what_it_could_not_read(client, monkeypatch):
     def down(*a):
         raise RuntimeError("down")
     monkeypatch.setattr(today.services, "call", down)
+    assert client.get("/today", headers=key).json()["unread"] == []  # services not switched on: no task list to read yet
+    monkeypatch.setenv("SERVICE_TOKEN", "s" * 32)
     data = client.get("/today", headers=key).json()
     assert data["unread"] == ["Tasks"] and data["waiting"] == []
 

@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from src import backup, today
+from src import backup, inbox, today
 from src.tenancy import Tenant, active as active_tenants, get as get_tenant
 from src.util import db
 from src.util.india import fmt_ist, format_inr, now_ist, parse_ist
@@ -78,10 +78,11 @@ class Routine:
 # ---------- morning briefing ----------
 def _briefing_check(now: datetime, t: Tenant) -> list:
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    new = db.leads_created_since((now - timedelta(hours=24)).isoformat(timespec="seconds"), t.id)
-    visits = db.appointments_between(day.isoformat(), (day + timedelta(days=1)).isoformat(), t.id)
-    hot = [l for l in db.list_leads(t.id) if l["band"] == "Hot"][:3]
-    pending = db.pending_approvals(t.id)
+    real = lambda rows: [r for r in rows if not inbox.is_test(r.get("thread_id") or "")]  # noqa: E731  (test chats aren't work)
+    new = real(db.leads_created_since((now - timedelta(hours=24)).isoformat(timespec="seconds"), t.id))
+    visits = real(db.appointments_between(day.isoformat(), (day + timedelta(days=1)).isoformat(), t.id))
+    hot = [l for l in real(db.list_leads(t.id)) if l["band"] == "Hot"][:3]
+    pending = real(db.pending_approvals(t.id))
     waiting = today.lines(t, now)
     if not (new or visits or hot or pending or waiting):
         return []

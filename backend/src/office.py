@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Optional
 from urllib.parse import quote
 
-from src import campaigns, counter, payments, triage
+from src import campaigns, counter, missed_calls, payments, telegram_bots, triage
 from src import setup_reader as reader
 from src import words as w
 from src.tenancy import Tenant
@@ -20,8 +20,6 @@ from src.util import db
 from src.util.india import now_ist
 from src.util.notify import send_whatsapp
 
-# channels.py puts its Telegram sender here, so this file doesn't need to know about bots
-telegram_send: Optional[Callable[[str, str, str], bool]] = None
 NEEDS_WORDS = ("question", "stock", "urgent")
 _FINAL = {"en": "This is our final price.", "hinglish": "Yahi hamara final daam hai.", "hi": "यही हमारा फाइनल दाम है।"}
 
@@ -38,7 +36,7 @@ def _send(t: Tenant, thread_id: str, text: str) -> str:
     if channel == "wa":
         return "sent" if send_whatsapp(to, text, t) else "failed"
     if channel == "tg":
-        return "sent" if telegram_send and telegram_send(t.id, to, text) else "failed"
+        return "sent" if telegram_bots.send(t, to, text) else "failed"
     return "waiting"
 
 
@@ -312,6 +310,12 @@ def report(t: Tenant, lang: str = "hinglish") -> str:
         parts.append({"en": f"You confirmed {n['orders']} order{'s' * (n['orders'] != 1)} worth {m(n['sold'])}.", "hinglish": f"Aapne {n['orders']} order pakke kiye, {m(n['sold'])} ke.", "hi": f"आपने {n['orders']} ऑर्डर पक्के किए, {m(n['sold'])} के।"}[lang])
     if n["open"]:
         parts.append({"en": f"{n['open']} thing{'s' * (n['open'] != 1)} need{'s' * (n['open'] == 1)} your answer.", "hinglish": f"{n['open']} baat par aapka jawab chahiye.", "hi": f"{n['open']} बात पर आपका जवाब चाहिए।"}[lang])
+    calls = missed_calls.today(t.id)
+    if calls["missed"]:
+        k, sent, left = calls["missed"], calls["messaged"], len(missed_calls.waiting(t))
+        parts.append({"en": f"You missed {k} call{'s' * (k != 1)}." + (f" I messaged {sent} of them." if sent else "") + (f" {left} still to call back." if left else ""),
+                      "hinglish": f"{k} call chhoot gaye." + (f" {sent} ko maine WhatsApp bhej diya." if sent else "") + (f" {left} ko wapas call karna hai." if left else ""),
+                      "hi": f"{k} कॉल छूट गए।" + (f" {sent} को मैंने WhatsApp भेज दिया।" if sent else "") + (f" {left} को वापस कॉल करना है।" if left else "")}[lang])
     if due:
         parts.append({"en": f"{m(due)} is pending from customers.", "hinglish": f"Grahakon se {m(due)} lene baaki hain.", "hi": f"ग्राहकों से {m(due)} लेने बाकी हैं।"}[lang])
     return " ".join(parts)
@@ -376,7 +380,8 @@ def state(t: Tenant, since: int = 0) -> dict:
     return {"shop": {"name": t.name, "assistant": t.assistant_name, "trade": p["trade"], "city": p["city"], "code": s["code"], "items": p["items"], "facts": p["facts"],
                      "taught": [{"q": x["q"], "answer": x["answer"]} for x in p["taught"]], "closed_on": p.get("closed_on", "")},
             "staff": {k: {"en": v[0], "hi": v[1]} for k, v in {**counter.STAFF, "reception": (t.assistant_name, t.assistant_name if t.assistant_name != "Riya" else "रिया")}.items()},
-            "ready": reader.ready(p), "gaps": reader.gaps(p), "last": last, "events": events, "asks": asks(t.id), "today": today(t.id), "owed": owed(t), "follow": follow_ups(t)}
+            "ready": reader.ready(p), "gaps": reader.gaps(p), "last": last, "events": events, "asks": asks(t.id), "today": today(t.id), "owed": owed(t), "follow": follow_ups(t),
+            "calls": {**missed_calls.today(t.id), "list": missed_calls.waiting(t)}}
 
 
 def chat(tenant_id: str, thread_id: str, after: int = 0) -> list[dict]:

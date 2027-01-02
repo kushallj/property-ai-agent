@@ -37,6 +37,19 @@ customer message
 Score rubric: Timeline 25 · Budget fit 20 · Financing 15 · Buying intent 20 · Contact info 10 · Engagement 10.
 Hot ≥ 75, Warm 50–74, Cold < 50. Edit `src/util/lead_scoring.py` to tune it for a client.
 
+## Set up a new business in ten minutes
+
+Open `https://<your-server>/start` with `ADMIN_API_KEY`, paste whatever the business already has (WhatsApp Business profile,
+visiting card, price list, in Hindi or English) and press **Open the office**. Then the owner scans one QR code to connect
+WhatsApp through Kapso (no Meta Tech Provider review on your side; they can keep the WhatsApp Business app on the number), and
+optionally another to make their own Telegram bot in two taps. A test chat and a stopwatch finish it. The owner watches their
+agents at `/team` with their own key. Every missed call can become a WhatsApp (`/missed-call/<id>?token=…`).
+
+This is for property, garments, jewellery and building materials. For any other small business, see "Opening a shop's office".
+
+Settings: `PUBLIC_URL`, `KAPSO_API_KEY`, `TELEGRAM_MANAGER_BOT_TOKEN` and, if you have a template, `MISSED_CALL_TEMPLATE`. Step-by-step, with what to say in Hindi: [docs/onboarding-playbook.md](../docs/onboarding-playbook.md).
+Code: `src/onboarding.py`, `src/kapso.py`, `src/telegram_bots.py`, `src/missed_calls.py`, `src/team_office.py`, `app_whatsapp/start.py`.
+
 ## Many brokers on one server
 
 One deployment serves every broker you sell to. Each broker has their own firm name, assistant name,
@@ -87,8 +100,12 @@ list, and press Open. That creates a business of type `shop` and three pages:
 | `/try/<code>` | Customers | None; the code is random and messages are limited |
 
 Shops use no AI model. `src/setup_reader.py` turns speech into a shop, `src/counter.py` answers customers from it, and
-`src/office.py` runs the owner's side: approvals, teaching, udhaar, stock and the report. `src/channels.py` connects
-Telegram (`OFFICE_BOT_TOKEN`) and WhatsApp through Kapso (`KAPSO_API_KEY`, needs a public https address).
+`src/office.py` runs the owner's side: approvals, teaching, udhaar, stock and the report.
+
+Shops connect through the same code and settings as `/start`: `src/kapso.py` for WhatsApp, `src/telegram_bots.py` for
+Telegram and `src/missed_calls.py` for missed calls. `src/channels.py` adds the owner's Telegram buttons, replies and 8 pm
+report, and fetches Telegram messages itself when the server has no public address, so Telegram also works from a laptop.
+WhatsApp and automatic missed calls need a public https address.
 The sales script and costs are in `../reports/Launch in one meeting.md`.
 
 ## WhatsApp campaigns

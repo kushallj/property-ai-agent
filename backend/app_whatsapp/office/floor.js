@@ -10,9 +10,10 @@ const SKIN = ["#8d5a3b", "#a8714a", "#c08a5f", "#d6a47a"];
 const CLOTH = ["#e0524d", "#2f7fd1", "#f08a24", "#3a9d6a", "#8b5cc4", "#d14b8f", "#3c4f76", "#0f9aa8"];
 const DESKS = {
   reception: { x: 3.1, y: 6.0, w: 2.3, look: "riya" },
-  sales: { x: 8.4, y: 6.3, w: 1.9, look: "arjun" },
+  sales: { x: 7.0, y: 6.8, w: 1.9, look: "arjun" },
   accounts: { x: 1.9, y: 2.0, w: 1.9, look: "munim" },
-  follow: { x: 8.9, y: 1.9, w: 1.9, look: "meera" },
+  follow: { x: 8.9, y: 1.5, w: 1.9, look: "meera" },
+  calls: { x: 8.8, y: 4.7, w: 1.7, look: "kabir" },
   manager: { x: 5.3, y: 3.1, w: 2.1, look: "owner" },
 };
 const DOOR = { x: 0.1, y: 7.9 };
@@ -22,7 +23,7 @@ class Floor {
   constructor(canvas, { onDesk }) {
     this.c = canvas; this.g = canvas.getContext("2d"); this.back = document.createElement("canvas");
     this.people = []; this.slips = []; this.bubbles = new Map(); this.busy = {}; this.plates = {}; this.info = { name: "", items: [], lang: "hi" };
-    this.queue = []; this.bell = 0; this.waiting = 0; this.t0 = performance.now(); this.hover = "";
+    this.queue = []; this.bell = this.ring = 0; this.waiting = 0; this.t0 = performance.now(); this.hover = "";
     canvas.addEventListener("click", e => { const d = this.at(e); if (d) onDesk(d); });
     canvas.addEventListener("pointermove", e => { this.hover = this.at(e); canvas.style.cursor = this.hover ? "pointer" : ""; });
     new ResizeObserver(() => this.size()).observe(canvas.parentElement);
@@ -122,7 +123,7 @@ class Floor {
   // ---------- people ----------
   person(g, sx, sy, s, look, { busy = 0, step = 0, sit = false, shirt, skin, flip = 1 } = {}) {
     const t = this.now, R = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }, O = (x, y, r, ry = r) => { g.beginPath(); g.ellipse(x, y, r, ry, 0, 0, 7); g.fill(); };
-    const L = { riya: ["#e8a013", "#a8714a", "#2a1a14"], arjun: ["#2f6fc4", "#a8714a", "#1d1512"], munim: ["#f7f4ea", "#c08a5f", "#d9d9d9"], meera: ["#c7357d", "#b97f54", "#231712"], owner: ["#f4f6f8", "#a8714a", "#241a15"] }[look] || [shirt, skin, "#231712"];
+    const L = { riya: ["#e8a013", "#a8714a", "#2a1a14"], arjun: ["#2f6fc4", "#a8714a", "#1d1512"], munim: ["#f7f4ea", "#c08a5f", "#d9d9d9"], meera: ["#c7357d", "#b97f54", "#231712"], kabir: ["#16858a", "#b97f54", "#1d1512"], owner: ["#f4f6f8", "#a8714a", "#241a15"] }[look] || [shirt, skin, "#231712"];
     const bob = sit ? Math.sin(t * (busy ? 9 : 1.6)) * s * (busy ? 0.02 : 0.012) : Math.abs(Math.sin(step * 7)) * s * 0.06;
     g.save(); g.translate(sx, sy - bob); g.scale(flip, 1);
     if (!sit) { g.fillStyle = "rgba(28,37,64,.16)"; O(0, bob, s * 0.3, s * 0.1); g.fillStyle = "#35405c"; const k = Math.sin(step * 7) * s * 0.1; R(-s * 0.16 + k, -s * 0.38, s * 0.13, s * 0.38, s * 0.05); R(s * 0.03 - k, -s * 0.38, s * 0.13, s * 0.38, s * 0.05); }
@@ -159,6 +160,13 @@ class Floor {
     if (id === "sales") { this.box(g, d.x + 0.3, d.y + 0.3, 0.82, 0.5, 0.36, 0.1, "#dfe7ee", "#a9b6c2", "#8e9ca9"); const [x, y] = on(1.3, 0.45); g.fillStyle = "#fff"; g.fillRect(x - u * 0.2, y - u * 0.12, u * 0.4, u * 0.2); g.fillStyle = PAINT.green; g.fillRect(x - u * 0.15, y - u * 0.06, u * 0.22, u * 0.035); g.fillRect(x - u * 0.15, y, u * 0.28, u * 0.035); }
     if (id === "accounts") { this.box(g, d.x + 0.35, d.y + 0.2, 0.82, 0.95, 0.5, 0.13, "#c9252f", "#8c161e", "#a31b24"); const a = on(0.42, 0.45, 0.96), b = on(1.22, 0.45, 0.96); g.strokeStyle = PAINT.yellow; g.lineWidth = u * 0.045; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); }
     if (id === "follow") { const [x, y] = on(0.6, 0.42); g.fillStyle = PAINT.ink; g.beginPath(); g.roundRect(x - u * 0.11, y - u * 0.34, u * 0.22, u * 0.4, u * 0.04); g.fill(); g.fillStyle = busy ? "#7fe0b6" : "#9fd0ff"; g.fillRect(x - u * 0.08, y - u * 0.3, u * 0.16, u * 0.3); this.box(g, d.x + 1.2, d.y + 0.3, 0.82, 0.34, 0.34, 0.06, "#ffe27a", "#dcb93f", "#c9a733"); }
+    if (id === "calls") {
+      const [x, y] = on(0.55, 0.42), ringing = this.ring > t, tilt = ringing ? Math.sin(t * 46) * 0.14 : 0;
+      this.box(g, d.x + 0.25, d.y + 0.2, 0.82, 0.6, 0.45, 0.16, "#d5313c", "#8c161e", "#a31b24");
+      g.save(); g.translate(x, y - u * (ringing ? 0.3 : 0.24)); g.rotate(tilt); g.fillStyle = "#7d131b"; g.beginPath(); g.roundRect(-u * 0.3, -u * 0.07, u * 0.6, u * 0.12, u * 0.06); g.fill(); g.beginPath(); g.roundRect(-u * 0.32, -u * 0.06, u * 0.17, u * 0.2, u * 0.05); g.roundRect(u * 0.15, -u * 0.06, u * 0.17, u * 0.2, u * 0.05); g.fill(); g.restore();
+      if (ringing && !calm.matches) { g.strokeStyle = PAINT.red; g.lineWidth = u * 0.045; for (const s of [-1, 1]) for (const r of [0.48, 0.62]) { g.beginPath(); g.arc(x, y - u * 0.25, u * r, s > 0 ? -0.5 : Math.PI - 0.5, s > 0 ? 0.5 : Math.PI + 0.5); g.stroke(); } }
+      const [px, py] = on(1.25, 0.45); g.fillStyle = "#fff"; g.fillRect(px - u * 0.17, py - u * 0.14, u * 0.34, u * 0.22); g.fillStyle = PAINT.blue; for (const i of [0, 1, 2]) g.fillRect(px - u * 0.12, py - u * (0.1 - i * 0.06), u * (0.24 - i * 0.05), u * 0.025);
+    }
     if (big) {
       const [x, y] = on(0.5, 0.4), ring = this.bell > t ? Math.sin(t * 50) * 0.16 : 0; g.save(); g.translate(x, y); g.rotate(ring); g.fillStyle = "#e0a526"; g.beginPath(); g.arc(0, 0, u * 0.19, Math.PI, 0); g.fill(); g.fillStyle = "#a87410"; g.fillRect(-u * 0.22, 0, u * 0.44, u * 0.05); g.beginPath(); g.arc(0, -u * 0.22, u * 0.045, 0, 7); g.fill(); g.restore();
       const [q, w] = on(1.5, 0.45); g.fillStyle = "rgba(255,255,255,.75)"; g.fillRect(q - u * 0.07, w - u * 0.24, u * 0.14, u * 0.24); g.fillStyle = "#b5692b"; g.fillRect(q - u * 0.06, w - u * 0.18, u * 0.12, u * 0.17);
@@ -210,6 +218,10 @@ class Floor {
     if (["yes", "no", "answered"].includes(e.kind)) { busy("manager", 2); this.speak("manager", text, 4, e.kind === "no" ? "bad" : "good"); this.slip("manager", "reception", e.kind === "yes" ? "#a5e6c2" : "#fff"); const c = this.people.find(p => p.id === e.thread_id); if (c) { c.seen = t; if (e.kind === "yes") { c.happy = t + 4; Sound.cash(); } } return 0.8; }
     if (e.kind === "learned") { busy("reception"); this.speak("reception", this.info.lang === "hi" ? "सीख लिया! अब मैं खुद बताऊंगी।" : "Learned it! I'll answer this myself now.", 4, "good"); return 0.9; }
     if (e.kind === "owed") { busy("accounts", 5); this.speak("accounts", text || e.text, 4.5, "us"); return 0.6; }
+    if (e.kind === "missed") {
+      const hi = this.info.lang === "hi", n = e.text; this.ring = t + 1.4; Sound.ring(); busy("calls", 6);
+      setTimeout(() => this.speak("calls", e.value ? (hi ? `${n} का कॉल छूटा। WhatsApp भेज दिया।` : `Missed ${n}. I've sent them a WhatsApp.`) : (hi ? `${n} का कॉल छूटा। मैसेज तैयार है।` : `Missed ${n}. The message is ready.`), 5, e.value ? "good" : "us"), 900); return 1.2;
+    }
     if (e.kind === "connected") { this.speak("reception", e.text, 5, "good"); return 0.6; }
     if (e.desk === "sales") { this.slip("reception", "sales"); busy("sales", 5); setTimeout(() => this.speak("sales", e.text, 5, "us"), 500); return 0.9; }
     busy(e.desk); this.speak(e.desk, e.text, 4.5, "us"); return 0.8;

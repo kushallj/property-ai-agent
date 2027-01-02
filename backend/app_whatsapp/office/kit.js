@@ -106,6 +106,7 @@ const Sound = {
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + length + 0.05);
   },
   bell() { if (Mouth.on) try { this.tone(1568, 0, 1.1); this.tone(3136, 0, 0.6, 0.05); this.tone(4186, 0, 0.35, 0.03); } catch { /* sound is a nicety */ } },
+  ring() { if (Mouth.on) try { for (const at of [0, 0.5]) for (let i = 0; i < 6; i++) this.tone(i % 2 ? 1180 : 940, at + i * 0.055, 0.07, 0.07, "triangle"); } catch { /* same */ } },
   tick() { if (Mouth.on) try { this.tone(620, 0, 0.07, 0.05, "triangle"); } catch { /* same */ } },
   cash() { if (Mouth.on) try { [1047, 1319, 1568, 2093].forEach((f, i) => this.tone(f, i * 0.09, 0.5, 0.08)); } catch { /* same */ } },
   shutter(seconds) {

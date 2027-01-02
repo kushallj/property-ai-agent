@@ -18,10 +18,16 @@ const T = {
   rates: ["Rate list", "रेट लिस्ट"], norates: ["No prices yet. Say \"atta 45 rupees\" below.", "अभी कोई रेट नहीं। नीचे बोलिए: \"आटा 45 रुपये\"।"], over: ["finished", "खत्म"], sold: ["Confirmed today", "आज पक्के ऑर्डर"],
   owed: ["To collect", "लेने हैं"], owed0: ["Nobody owes you anything here yet. Say \"Ramesh owes 5000\" with their phone number, and Munim ji keeps the book and writes the reminder.", "अभी उधार खाता खाली है। बोलिए \"रमेश के 5000 बाकी\" और फोन नंबर। मुनीम जी हिसाब रखेंगे और रिमाइंडर लिखेंगे।"], remind: ["Remind on WhatsApp", "WhatsApp पर याद दिलाएं"], paid: ["Paid", "मिल गए"],
   follow0: ["When someone asks a price and doesn't order, Meera gets a reminder ready here the next day. You send it with one tap.", "जो दाम पूछकर ऑर्डर नहीं करते, मीरा अगले दिन उनके लिए यहां मैसेज तैयार रखेगी। आप एक टैप में भेज दीजिए।"], asked: ["asked about {x}", "{x} पूछा था"], tomorrow: ["Ready tomorrow", "कल तैयार होगा"], nophone: ["No phone number given", "फोन नंबर नहीं दिया"],
+  l_calls: ["{n} to call back", "{n} को वापस कॉल"], l_calls1: ["{n} messaged today", "आज {n} को मैसेज"], l_calls0: ["Missed calls", "मिस्ड कॉल"],
+  calls0: ["When you can't pick up, the caller's number comes here with a message already written. One tap sends it from your own WhatsApp.", "जब आप फोन नहीं उठा पाते, कॉल करने वाले का नंबर यहां आता है और मैसेज पहले से लिखा होता है। एक टैप में वह आपके अपने WhatsApp से चला जाता है।"],
+  rang: ["Called {t}", "{t} पर कॉल आया"], callback: ["Call", "कॉल कीजिए"], sendwa: ["Send the WhatsApp", "WhatsApp भेजिए"], calldone: ["Done", "हो गया"],
+  addcall: ["Couldn't pick up a call? Write the number", "कोई फोन नहीं उठा पाए? नंबर लिखिए"], number: ["Phone number", "फोन नंबर"], add: ["Write it down", "लिख लीजिए"], addknown: ["This number is already taken care of today.", "यह नंबर आज देखा जा चुका है।"],
+  callauto: ["Let it happen by itself", "यह अपने आप हो"], callauto2: ["Your phone service, or an app on your Android phone, can report every missed call to this address. The person who set up your office can connect it. Don't share the address.", "आपकी फोन सर्विस या Android फोन का एक ऐप हर मिस्ड कॉल इस पते पर बता सकता है। जिसने ऑफिस बनाया है, वह इसे जोड़ देगा। यह पता किसी को न दें।"], callwifi: ["For now it works only on this Wi-Fi.", "अभी यह सिर्फ इसी Wi-Fi पर चलता है।"],
+  newcall: ["You missed a call. I've kept the number.", "एक कॉल छूट गया। नंबर लिख लिया है।"],
   cphone: ["Your office on your phone", "ऑफिस आपके फोन पर"], cphone2: ["Scan this yourself. Don't share it: whoever has this link can run your office.", "इसे आप ही स्कैन कीजिए। किसी को न दें: यह लिंक जिसके पास है, वह आपका ऑफिस चला सकता है।"],
   ctg: ["Telegram", "Telegram"], ctg2: ["Your own bot in two taps. It also asks you for your yes and sends the day's report at 8 pm.", "दो टैप में आपका अपना बॉट। आपकी हां भी वहीं पूछेगा और रात 8 बजे हिसाब भेजेगा।"], cwa: ["Your WhatsApp number", "आपका WhatsApp नंबर"],
   cwa2: ["Scan once from your WhatsApp Business app. You keep the number and keep using the app. When you reply yourself, Riya stays quiet.", "अपने WhatsApp Business ऐप से एक बार स्कैन कीजिए। नंबर और ऐप वही रहेंगे। जब आप खुद जवाब देंगे, रिया चुप रहेगी।"],
-  connect: ["Connect", "जोड़िए"], connected: ["Connected", "जुड़ गया"], check: ["I've finished, check now", "हो गया, जांचिए"], notyet: ["Not finished yet. Complete the steps in the other tab, then check again.", "अभी पूरा नहीं हुआ। दूसरी टैब में काम पूरा करके फिर जांचिए।"], server: ["Your provider still has to switch this on.", "यह अभी आपके प्रोवाइडर को चालू करना है।"], makebot: ["Linked. Now tap the button in Telegram to create the bot.", "जुड़ गया। अब Telegram में बटन दबाकर बॉट बनाइए।"],
+  connect: ["Connect", "जोड़िए"], connected: ["Connected", "जुड़ गया"], check: ["I've finished, check now", "हो गया, जांचिए"], notyet: ["Not finished yet. Complete the steps in the other tab, then check again.", "अभी पूरा नहीं हुआ। दूसरी टैब में काम पूरा करके फिर जांचिए।"], server: ["Your provider still has to switch this on.", "यह अभी आपके प्रोवाइडर को चालू करना है।"], newphone: ["Link another phone", "दूसरा फोन जोड़िए"], makebot: ["Linked. Now tap the button in Telegram to create the bot.", "जुड़ गया। अब Telegram में बटन दबाकर बॉट बनाइए।"],
   practice: ["Practice: these are not real customers, and nothing is saved. Riya's answers are the real ones she would give.", "अभ्यास: ये असली ग्राहक नहीं हैं और कुछ सेव नहीं होता। जवाब वही हैं जो रिया सच में देगी।"],
   came: ["{n} customers came at once", "{n} ग्राहक एक साथ आए"], took: ["Riya worked out all {n} answers in {s} seconds.", "रिया ने सारे {n} जवाब {s} सेकंड में तैयार कर दिए।"], r_answered: ["Answered by Riya", "रिया ने जवाब दिया"], r_yes: ["Need your yes", "आपकी हां चाहिए"], r_ask: ["Riya didn't know", "रिया को नहीं पता"], r_urgent: ["Complaint, to you", "शिकायत, सीधे आपको"],
   gaps: ["Teach her this, and run it again", "यह सिखा दीजिए, फिर दोबारा चलाइए"], gapcount: ["{n} customers asked", "{n} ग्राहकों ने पूछा"], again: ["Run it again", "दोबारा चलाइए"], before: ["Before: {a} answered. Now: {b}.", "पहले: {a} जवाब। अब: {b}।"], full: ["Riya had an answer to everything that isn't your decision.", "जो आपका फैसला नहीं है, उस हर सवाल का जवाब रिया के पास था।"],
@@ -29,8 +35,8 @@ const T = {
   neworder: ["There's a new order. I need your yes.", "नया ऑर्डर आया है। आपकी हां चाहिए।"], newask: ["A customer asked something I don't know.", "ग्राहक ने कुछ पूछा है जो मुझे नहीं पता।"], newdisc: ["A customer wants a discount.", "ग्राहक छूट मांग रहे हैं।"], newurgent: ["A customer has a complaint. Please look now.", "एक ग्राहक को शिकायत है। अभी देखिए।"],
   micno: ["The microphone isn't available here. Type it instead, or open this page in Chrome.", "यहां माइक नहीं चल रहा। लिख दीजिए, या Chrome में खोलिए।"],
 };
-const say = (k, v) => Lang.text(T, k, v).replaceAll("Riya", S?.staff.reception.en ?? "Riya").replaceAll("रिया", S?.staff.reception.hi ?? "रिया"), ORDER = ["manager", "reception", "sales", "accounts", "follow", "connect"];
-const fromLink = new URLSearchParams(location.hash.slice(1)).get("k");
+const say = (k, v) => Lang.text(T, k, v).replaceAll("Riya", S?.staff.reception.en ?? "Riya").replaceAll("रिया", S?.staff.reception.hi ?? "रिया"), ORDER = ["manager", "reception", "sales", "accounts", "follow", "calls", "connect"];
+const link = new URLSearchParams(location.hash.slice(1)), fromLink = link.get("k") || link.get("key");
 if (fromLink) localStorage.setItem("office-key", fromLink);
 const key = fromLink || localStorage.getItem("office-key") || "";
 const api = (path, body) => call("/office" + path, { key, body });
@@ -39,17 +45,19 @@ let S = null, last = 0, tab = "manager", floor = null, drill = null, seen = new 
 // ---------- what the floor shows ----------
 const plateLine = {
   manager: () => S.asks.length ? say("l_manager", { n: S.asks.length }) : say("l_manager0"), reception: () => say("l_reception", { n: S.today.alone }), sales: () => say("l_sales", { n: rupees(S.today.quoted) }),
-  accounts: () => S.owed.total ? say("l_accounts", { n: rupees(S.owed.total) }) : say("l_accounts0"), follow: () => { const n = S.follow.filter(f => f.due).length; return n ? say("l_follow", { n }) : say("l_follow0"); }, connect: () => say("l_connect"),
+  accounts: () => S.owed.total ? say("l_accounts", { n: rupees(S.owed.total) }) : say("l_accounts0"), follow: () => { const n = S.follow.filter(f => f.due).length; return n ? say("l_follow", { n }) : say("l_follow0"); },
+  calls: () => S.calls.list.length ? say("l_calls", { n: S.calls.list.length }) : S.calls.messaged ? say("l_calls1", { n: S.calls.messaged }) : say("l_calls0"), connect: () => say("l_connect"),
 };
 const deskName = id => id === "manager" ? say("t_manager") : id === "connect" ? say("t_connect") : S.staff[id][Lang.now];
 function paintFloor() {
   for (const id of Object.keys(DESKS)) floor.plates[id] = { name: id === "manager" ? say("you") : deskName(id), line: plateLine[id]() };
   floor.waiting = S.asks.length; floor.set({ name: S.shop.name, items: S.shop.items, lang: Lang.now });
-  $("#floor").setAttribute("aria-label", ORDER.slice(0, 5).map(id => `${deskName(id)}: ${plateLine[id]()}`).join(". "));
+  $("#floor").setAttribute("aria-label", ORDER.slice(0, 6).map(id => `${deskName(id)}: ${plateLine[id]()}`).join(". "));
 }
+const waitingAt = id => id === "manager" ? S.asks.length : id === "calls" ? S.calls.list.length : 0;
 function paintTabs() {
   $("#tabs").replaceChildren(...ORDER.map(id => el("button", { role: "tab", "aria-selected": String(tab === id), onclick: () => show(id) },
-    el("b", {}, deskName(id), id === "manager" && S.asks.length ? el("em", {}, String(S.asks.length)) : null), el("span", {}, plateLine[id]()))));
+    el("b", {}, deskName(id), waitingAt(id) ? el("em", {}, String(waitingAt(id))) : null), el("span", {}, plateLine[id]()))));
 }
 function show(id) { tab = id; if (id !== "practice") drill = null; paintTabs(); paintPanel(); if (innerWidth <= 980) $("#ledger").scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "start" }); }
 
@@ -110,10 +118,19 @@ const PANEL = {
       el("div", { class: "row" }, r.link ? el("button", { class: "plain", onclick: e => { window.open(r.link, "_blank", "noopener"); act(e.currentTarget, async () => { await api(`/reminded/${r.id}`, {}); await refresh(); }); } }, say("remind")) : null, el("button", { class: "yes", onclick: e => act(e.currentTarget, async () => { await api(`/paid/${r.id}`, {}); Sound.cash(); await refresh(); }) }, say("paid")))))],
   follow: () => [el("section", {}, el("h2", {}, deskName("follow")), el("p", {}, say("follow0"))), ...S.follow.slice(0, 20).map(f => el("div", { class: "entry" }, el("div", { class: "who" }, el("span", {}, f.name), f.due ? null : el("span", { class: "tag" }, say("tomorrow"))), el("p", {}, say("asked", { x: f.about })),
     f.link ? el("button", { class: "plain", onclick: e => { window.open(f.link, "_blank", "noopener"); act(e.currentTarget, async () => { await api("/followed", { thread_id: f.thread_id }); await refresh(); }); } }, say("remind")) : f.phone ? null : el("p", { class: "small soft" }, say("nophone"))))],
+  calls: () => {
+    const field = el("input", { type: "tel", inputmode: "tel", maxlength: "20", autocomplete: "off", placeholder: say("number"), "aria-label": say("number"), value: drafts.call || "", oninput: e => { drafts.call = e.target.value; } }), add = el("button", {}, say("add"));
+    const done = c => e => act(e.currentTarget, async () => { await api(`/missed/${c.id}/done`, {}); await refresh(); }), when = c => new Date(c.at).toLocaleString(Lang.now === "hi" ? "hi-IN" : "en-IN", { weekday: "short", hour: "numeric", minute: "2-digit" });
+    return [el("section", {}, el("h2", {}, deskName("calls")), el("p", {}, say("calls0"))),
+      ...S.calls.list.map(c => el("div", { class: "entry" }, el("div", { class: "who" }, el("span", {}, c.phone), el("span", { class: "small soft" }, say("rang", { t: when(c) }))),
+        el("div", { class: "caller" }, el("button", { class: "yes", onclick: e => { window.open(c.link, "_blank", "noopener"); done(c)(e); } }, say("sendwa")), el("a", { class: "call", href: "tel:" + c.phone }, say("callback")), el("button", { class: "plain", onclick: done(c) }, say("calldone"))))),
+      el("form", { class: "entry", onsubmit: e => { e.preventDefault(); if (!field.value.trim()) return field.focus(); act(add, async () => { const r = await api("/missed", { phone: field.value }); drafts.call = ""; if (r.outcome === "skipped") throw new Error(say("addknown")); await refresh(); }); } }, el("h3", {}, say("addcall")), el("div", { class: "row" }, field, add)),
+      el("section", { class: "entry" }, el("h3", {}, say("callauto")), el("p", { class: "small soft" }, say("callauto2")), el("p", { class: "small", style: "overflow-wrap:anywhere" }, S.calls.webhook), S.same_wifi ? el("p", { class: "note" }, say("callwifi")) : null, copyRow(S.calls.webhook))];
+  },
   connect: () => {
     const c = S.channels, go = (path, body) => e => { const tabNow = window.open("about:blank"); act(e.currentTarget, async () => { try { const { url } = await api(path, body); if (tabNow) { tabNow.opener = null; tabNow.location = url; } else location.href = url; } catch (x) { tabNow?.close(); throw x; } }); };
     return [el("section", {}, el("h2", {}, say("cphone")), qrBox(qrOffice, el("p", {}, say("cphone2")))),
-      el("section", { class: "entry" }, el("h3", {}, say("ctg")), el("p", {}, say("ctg2")), c.telegram.bot ? el("p", { class: "note good" }, say("connected") + ": ", el("a", { href: "https://t.me/" + c.telegram.bot, target: "_blank", rel: "noopener" }, "@" + c.telegram.bot)) : c.telegram.owner ? el("p", { class: "note" }, say("makebot")) : c.telegram.ready ? el("button", { onclick: go("/telegram", {}) }, say("connect")) : el("p", { class: "note" }, say("server"))),
+      el("section", { class: "entry" }, el("h3", {}, say("ctg")), el("p", {}, say("ctg2")), c.telegram.bot ? el("div", { style: "display:grid;gap:8px" }, el("p", { class: "note good" }, say("connected") + ": ", el("a", { href: "https://t.me/" + c.telegram.bot, target: "_blank", rel: "noopener" }, "@" + c.telegram.bot)), c.telegram.ready ? el("button", { class: "link", onclick: go("/telegram", {}) }, say("newphone")) : null) : c.telegram.owner ? el("p", { class: "note" }, say("makebot")) : c.telegram.ready ? el("button", { onclick: go("/telegram", {}) }, say("connect")) : el("p", { class: "note" }, say("server"))),
       el("section", { class: "entry" }, el("h3", {}, say("cwa")), el("p", {}, say("cwa2")), c.whatsapp.connected ? el("p", { class: "note good" }, say("connected") + (c.whatsapp.number ? ": " + c.whatsapp.number : "")) : c.whatsapp.ready ? el("div", { class: "row" }, el("button", { onclick: go("/whatsapp", { lang: Lang.now }) }, say("connect")), el("button", { class: "plain", onclick: e => act(e.currentTarget, async () => { const r = await api("/whatsapp/check", {}); if (!r.connected) throw new Error(say("notyet")); await refresh(); }) }, say("check"))) : el("p", { class: "note" }, say("server"))),
       el("section", { class: "entry" }, el("button", { class: "link", onclick: () => { localStorage.removeItem("office-key"); location.replace("/office"); } }, say("forget")))];
   },
@@ -167,15 +184,16 @@ async function rush(before = null) {
 // ---------- keeping up ----------
 async function refresh() {
   const first = !S, next = await api(`/state?since=${last}`), old = new Set((S?.asks || []).map(a => a.no)), fresh = next.asks.filter(a => !old.has(a.no));
-  const was = S && JSON.stringify([S.asks, S.owed, S.follow, S.shop, S.ready, S.channels, S.today]); S = next;
+  const shown = s => JSON.stringify([s.asks, s.owed, s.follow, s.calls, s.shop, s.ready, s.channels, s.today]), was = S && shown(S); S = next;
   if (!first) for (const e of next.events) floor?.event(e);
   last = next.last;
   if (first) S.asks.forEach(a => seen.add(a.no));
   document.title = (S.asks.length ? `(${S.asks.length}) ` : "") + S.shop.name;
   if (floor) {
     paintFloor();
-    if (was !== JSON.stringify([S.asks, S.owed, S.follow, S.shop, S.ready, S.channels, S.today])) { if (fresh.length && !first && !drill) { if (tab !== "manager" && !$("#ledger").contains(document.activeElement)) tab = "manager"; } paintTabs(); if (!drill) paintPanel(); }
+    if (was !== shown(S)) { if (fresh.length && !first && !drill) { if (tab !== "manager" && !$("#ledger").contains(document.activeElement)) tab = "manager"; } paintTabs(); if (!drill) paintPanel(); }
     if (!first && fresh.length) setTimeout(() => Mouth.say(say({ order: "neworder", booking: "neworder", discount: "newdisc", urgent: "newurgent" }[fresh[0].kind] || "newask")), 1600);
+    else if (!first && next.events.some(e => e.kind === "missed")) setTimeout(() => Mouth.say(say("newcall")), 1600);
   }
 }
 async function poll() {
@@ -185,13 +203,13 @@ async function poll() {
 function gate(extra = "") { clearTimeout(timer); $("#office").hidden = $("#shutter").hidden = true; $("#gate").hidden = false; $("#gateTitle").textContent = say("nokey"); $("#gateText").textContent = say("nokey2") + (extra ? ` (${extra})` : ""); }
 function words() {
   document.documentElement.lang = Lang.now; $("#hear").textContent = say("report"); $("#rush").textContent = say("rush"); $("#sound").textContent = say(Mouth.on ? "soundOn" : "soundOff"); $("#sound").setAttribute("aria-pressed", Mouth.on);
-  $("#lang").textContent = say("other"); const first = S?.shop.items.find(i => !i.out) || { name: Lang.now === "hi" ? "आटा" : "Atta", price: 45 }, hint = say("talk", { a: first.name, p: first.price }); $("#say").placeholder = hint; $("#say").setAttribute("aria-label", hint); $("#send").textContent = say("send"); $("#mic").setAttribute("aria-label", say("mic")); $("#pull").textContent = say("lift"); $("#shutterLine").textContent = say("ready", { n: 4 });
+  $("#lang").textContent = say("other"); const first = S?.shop.items.find(i => !i.out) || { name: Lang.now === "hi" ? "आटा" : "Atta", price: 45 }, hint = say("talk", { a: first.name, p: first.price }); $("#say").placeholder = hint; $("#say").setAttribute("aria-label", hint); $("#send").textContent = say("send"); $("#mic").setAttribute("aria-label", say("mic")); $("#pull").textContent = say("lift"); $("#shutterLine").textContent = say("ready", { n: Object.keys(S?.staff || {}).length || 5 });
   if (S && floor) { paintFloor(); paintTabs(); paintPanel(); }
 }
 async function begin() {
   if (!key) return gate();
   if (fromLink) history.replaceState(null, "", "/office" + location.hash);
-  try { await refresh(); } catch (e) { return gate(e.status === 401 ? "" : e.message); }
+  try { await refresh(); } catch (e) { return e.status === 404 ? location.replace("/team#key=" + encodeURIComponent(key)) : gate(e.status === 401 ? "" : e.message); }  // property, garments and the like have a team page
   const svg = async w => (await fetch("/office/qr?what=" + w, { headers: { "X-API-Key": key } })).text();
   [qrShop, qrOffice] = await Promise.all([svg("shop"), svg("office")]);
   $("#mic").innerHTML = MIC; $("#name").textContent = $("#shutterName").textContent = S.shop.name; $("#office").hidden = false;

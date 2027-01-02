@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from src import channels, counter, office, payments, qr, setup_reader, tenancy
+from src import campaigns, channels, counter, kapso, missed_calls, office, payments, qr, setup_reader, telegram_bots, tenancy
 from src.tenancy import Tenant
 from src.util.india import now_ist
 
@@ -73,6 +73,10 @@ class PracticeIn(Input):
     seed: int = 7
 
 
+class CallIn(Input):
+    phone: str = Field(min_length=6, max_length=20)
+
+
 class CustomerIn(Input):
     visitor: str = Field(pattern=r"^[A-Za-z0-9]{20,64}$")
     text: str = Field(min_length=1, max_length=500)
@@ -84,8 +88,8 @@ def _try(action: Callable):
         return action()
     except LookupError as exc:
         raise HTTPException(404, str(exc).strip("'\""))
-    except channels.ChannelError as exc:
-        raise HTTPException(409, str(exc))
+    except (telegram_bots.TelegramError, kapso.KapsoError) as exc:
+        raise HTTPException(exc.status, exc.detail)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -119,8 +123,8 @@ def launch_routes() -> APIRouter:
 # ---------- the owner ----------
 def _base(request: Request) -> str:
     """An address a phone can open: the public one, else this computer on the same Wi-Fi."""
-    if channels.public_url():
-        return channels.public_url()
+    if kapso.address():
+        return kapso.address()
     url = str(request.base_url).rstrip("/")
     if request.url.hostname in ("localhost", "127.0.0.1", "::1"):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -145,7 +149,8 @@ def office_routes(current: Callable) -> APIRouter:
         response.headers["Cache-Control"] = "no-store"
         s = office.state(t, since)
         link = f"{_base(request)}/try/{s['shop']['code']}"
-        return {**s, "link": link, "same_wifi": not channels.public_url(), "channels": channels.status(t), "now": now_ist().isoformat(timespec="seconds")}
+        s["calls"]["webhook"] = missed_calls.webhook_url(t.id, _base(request))
+        return {**s, "link": link, "same_wifi": not kapso.address(), "channels": channels.status(t), "now": now_ist().isoformat(timespec="seconds")}
 
     @r.get("/qr")
     def code(request: Request, what: str = "shop", t: Tenant = Depends(shop), x_api_key: str = Header(default="")):
@@ -217,7 +222,20 @@ def office_routes(current: Callable) -> APIRouter:
 
     @r.post("/whatsapp/check")
     def whatsapp_check(t: Tenant = Depends(shop)):
-        return _try(lambda: channels.whatsapp_check(t))
+        return {"connected": _try(lambda: kapso.check(t))}
+
+    @r.post("/missed")
+    def missed(body: CallIn, t: Tenant = Depends(shop)):
+        """The owner adds a call by hand, for a shop whose phone doesn't report them."""
+        phone = campaigns.normalize_phone(body.phone)
+        if not phone:
+            raise HTTPException(400, "That phone number doesn't look right. Use 10 digits.")
+        return missed_calls.handle(t, {"caller": phone})
+
+    @r.post("/missed/{call}/done")
+    def called_back(call: int, t: Tenant = Depends(shop)):
+        missed_calls.done(t.id, call)
+        return {"ok": True}
 
     return r
 
@@ -246,7 +264,7 @@ class Limit:
 def _address(request: Request) -> str:
     """Who is calling. Online, every request comes from the host's proxy, which names the real caller first in this header.
     A caller can fake it, so the limits per visitor and per shop don't depend on it."""
-    if channels.public_url() and (named := request.headers.get("x-forwarded-for")):
+    if kapso.address() and (named := request.headers.get("x-forwarded-for")):
         return named.split(",")[0].strip()[:60]
     return request.client.host if request.client else ""
 

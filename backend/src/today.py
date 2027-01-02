@@ -10,7 +10,7 @@ import math
 from datetime import datetime, timedelta
 from typing import Callable, Optional
 
-from src import inbox, payments, services
+from src import business, inbox, payments, services
 from src.tenancy import Tenant
 from src.util import db
 from src.util.india import now_ist
@@ -22,7 +22,7 @@ MIN_DECISIONS = 20  # fewer than this says little
 # label, does it apply to every business?, is more of it good?, SQL giving (day, count). Times are stored in IST.
 _NUMBERS = (
     ("New leads", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM leads WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
-    ("Visits booked", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM appointments WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
+    ("Visits booked", False, True, "SELECT substr(created_at,1,10) d, count(*) FROM appointments WHERE tenant_id=? AND d BETWEEN ? AND ? AND thread_id NOT LIKE '%:dash-%' GROUP BY d"),
     ("Messages that needed you", True, False, "SELECT substr(received_at,1,10) d, count(*) FROM inbox WHERE tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
     ("Campaign replies", True, True, "SELECT substr(r.replied_at,1,10) d, count(*) FROM campaign_recipients r JOIN campaigns c ON c.id=r.campaign_id "
                                      "WHERE c.tenant_id=? AND d BETWEEN ? AND ? GROUP BY d"),
@@ -96,7 +96,7 @@ def _waiting(t: Tenant, now: datetime, unread: list) -> list[dict]:
     source("Messages", "messages", lambda: _messages(t, now))
     if t.business_type == "real_estate":
         source("Visit requests", "leads", lambda: [("now", *_two(
-            _scalar("SELECT count(*), min(created_at) FROM approvals WHERE tenant_id=? AND status='pending'", t.id),
+            _scalar("SELECT count(*), min(created_at) FROM approvals WHERE tenant_id=? AND status='pending' AND thread_id NOT LIKE '%:dash-%'", t.id),
             "Visit requests to approve", "The customer is waiting for a yes or no."))])
         source("Hot leads", "leads", lambda: [("today", *_hot(t, fortnight))])
     source("Campaigns", "", lambda: [
@@ -108,8 +108,12 @@ def _waiting(t: Tenant, now: datetime, unread: list) -> list[dict]:
     source("Payments", "payments", lambda: _payments(t, now))
     source("Saved replies", "answers", lambda: [("soon", *_two(
         _scalar("SELECT count(*), NULL FROM answers WHERE tenant=? AND approved=0 AND seen>=3", t.id),
-        "Repeated questions with an answer to approve", "Approve once, and the assistant answers the same way every time."))])
-    if t.uses_services:
+        "Repeated questions with an answer to approve", "Approve once, and the assistant answers the same way every time.")),
+        ("soon", *_two(_scalar("SELECT count(*), NULL FROM answers WHERE tenant=? AND approved=1 AND updated<=?", t.id,
+                               int(now.timestamp()) - business.APPROVAL_DAYS * 86400),
+                       "Saved answers to check again",
+                       f"They're {business.APPROVAL_DAYS} days old, so the assistant stopped using them. Approve them again if they still hold."))])
+    if t.uses_services and services.enabled():  # a shop set up before the services are switched on has no task list yet
         source("Tasks", "", lambda: _tasks(t))
     out.sort(key=lambda w: (LEVELS.index(w["level"]), w["since"] or "~"))
     return out
@@ -120,7 +124,7 @@ def _two(row: tuple, title: str, why: str) -> tuple:
 
 
 def _hot(t: Tenant, since: str) -> tuple:
-    return _two(_scalar("""SELECT count(*), min(updated_at) FROM leads l WHERE tenant_id=? AND band='Hot' AND outcome IS NULL AND updated_at>=?
+    return _two(_scalar("""SELECT count(*), min(updated_at) FROM leads l WHERE tenant_id=? AND band='Hot' AND outcome IS NULL AND updated_at>=? AND thread_id NOT LIKE '%:dash-%'
         AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.thread_id=l.thread_id AND a.status='confirmed')
         AND NOT EXISTS(SELECT 1 FROM approvals p WHERE p.thread_id=l.thread_id AND p.status='pending')""", t.id, since),
         "Hot leads without a visit", "Call them, then mark each one good or not a fit.")

@@ -158,13 +158,27 @@ CREATE TABLE IF NOT EXISTS shop_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, desk TEXT, kind TEXT, text TEXT, thread_id TEXT, value REAL, at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_shop_events ON shop_events (tenant_id, id);
+CREATE TABLE IF NOT EXISTS onboarding (
+    tenant_id TEXT PRIMARY KEY, profile TEXT, steps TEXT, started_at TEXT, live_at TEXT, language TEXT,
+    kapso_customer_id TEXT, setup_link_id TEXT, setup_link_url TEXT, telegram_code TEXT, telegram_user INTEGER,
+    telegram_code_by INTEGER,  -- who scanned the current Telegram code; nobody else can use it
+    telegram_code_until TEXT
+);
+CREATE TABLE IF NOT EXISTS missed_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, phone TEXT, day TEXT, outcome TEXT, at TEXT,
+    UNIQUE (tenant_id, phone, day)
+);
+CREATE TABLE IF NOT EXISTS webhook_events (id TEXT PRIMARY KEY, at TEXT);
 """
 
 # Columns added after the first release. Older databases get them on first connect;
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
-    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT"},
+    "onboarding": {"telegram_code_by": "INTEGER", "telegram_code_until": "TEXT"},
+    "answers": {"kind": "TEXT"},  # 'profile': hours, address, payment, links from setup; not cleared by catalogue changes
+    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT", "telegram_bot_token": "TEXT",
+                "telegram_bot_username": "TEXT"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'",
               "outcome": "TEXT", "outcome_at": "TEXT"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},

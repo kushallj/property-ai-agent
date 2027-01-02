@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 
-from src import channels, counter, office, qr, setup_reader, tenancy, words
+from src import campaigns, channels, counter, kapso, missed_calls, office, onboarding, qr, setup_reader, telegram_bots, tenancy, words
 from src.util import db, notify
 from src.util.india import IST, now_ist
 from tests.test_agent import temp_db  # noqa: F401  (fixture)
@@ -25,9 +25,11 @@ ME, OTHER = "a" * 24, "b" * 24
 
 @pytest.fixture(autouse=True)
 def no_keys(monkeypatch):
-    for name in ("OFFICE_BOT_TOKEN", "KAPSO_API_KEY", "KAPSO_WEBHOOK_SECRET", "PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+    for name in ("TELEGRAM_MANAGER_BOT_TOKEN", "TELEGRAM_MANAGER_BOT_USERNAME", "TELEGRAM_WEBHOOK_SECRET", "KAPSO_API_KEY", "KAPSO_WEBHOOK_SECRET",
+                 "MISSED_CALL_TEMPLATE", "MISSED_CALL_SECRET", "PUBLIC_URL", "RENDER_EXTERNAL_URL"):
         monkeypatch.delenv(name, raising=False)
-    channels._manager.clear()
+    monkeypatch.setattr(telegram_bots, "_looked_up", {})
+    monkeypatch.setattr(telegram_bots, "watch", None)
 
 
 def launch(client, text=HINGLISH):
@@ -298,78 +300,168 @@ def test_qr_sizes():
 
 
 # ---------- Telegram ----------
+MANAGER, SHOP_BOT = "1:manager-secret", "2:shop-secret"
+
+
 class FakeTelegram:
+    """Only the manager bot's token is set, as on a new server."""
+
     def __init__(self, monkeypatch, owner=555):
-        self.calls, self.owner = [], owner
-        monkeypatch.setenv("OFFICE_BOT_TOKEN", "1:manager-secret")
+        self.calls, self.owner, self.updates = [], owner, 0
+        monkeypatch.setenv("TELEGRAM_MANAGER_BOT_TOKEN", MANAGER)
         monkeypatch.setattr(httpx, "post", self.post)
-        monkeypatch.setattr(channels, "_watch_shop", lambda *a: self.calls.append(("watch", "", {})))
 
     def post(self, url, json=None, timeout=None, **_):
         token, method = url.split("/bot")[1].split("/")
         self.calls.append((method, token, json))
-        result = {"getMe": {"username": "office_bot", "can_manage_bots": False}, "getManagedBotToken": "2:shop-secret"}.get(method, True)
+        result = {"getMe": {"username": "office_bot", "can_manage_bots": False}, "getManagedBotToken": SHOP_BOT}.get(method, True)
         return httpx.Response(200, json={"ok": True, "result": result})
 
-    def sent(self, token="1:manager-secret"):
+    def sent(self, token=MANAGER):
         return [c[2] for c in self.calls if c[0] == "sendMessage" and c[1] == token]
 
-    def says(self, text, **more):
-        channels.on_manager({"message": {"chat": {"id": self.owner, "type": "private"}, "from": {"id": self.owner}, "text": text, **more}})
+    def webhook(self, client, path, secret, update):
+        self.updates += 1
+        r = client.post(path, json={"update_id": self.updates, **update}, headers={"X-Telegram-Bot-Api-Secret-Token": secret})
+        assert r.status_code == 200, r.text
+
+    def manager(self, client, update):
+        self.webhook(client, "/telegram/manager", telegram_bots.manager_secret(), update)
+
+    def says(self, client, text, user=None, **more):
+        user = user or self.owner
+        self.manager(client, {"message": {"chat": {"id": user, "type": "private"}, "from": {"id": user}, "text": text, **more}})
+
+    def customer(self, client, tid, text):
+        self.webhook(client, f"/telegram/bot/{tid}", telegram_bots._secret(tid),
+                     {"message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42, "first_name": "Asha"}, "text": text}})
+
+    def makes_bot(self, client, user=None):
+        self.manager(client, {"managed_bot": {"user": {"id": user or self.owner}, "bot": {"id": 9, "username": "sharma_bot"}}})
 
 
-def linked(client, monkeypatch):
+def linked(client, monkeypatch, owner=555):
+    monkeypatch.setenv("PUBLIC_URL", "https://office.example.com")
     tid, key, page = launch(client)
-    tg = FakeTelegram(monkeypatch)
+    tg = FakeTelegram(monkeypatch, owner)
     url = client.post("/office/telegram", headers=key).json()["url"]
-    tg.says(f"/start {url.split('start=')[1]}")
+    tg.says(client, f"/start {url.split('start=')[1]}")
     return tid, key, page, tg, url
 
 
 def test_telegram_in_two_taps(client, monkeypatch):
     tid, key, page, tg, url = linked(client, monkeypatch)
-    assert url.startswith("https://t.me/office_bot?start=") and len(url.split("start=")[1]) <= 64
-    assert ("setMySettings", "1:manager-secret", {"can_manage_bots": True}) in tg.calls
+    assert url.startswith("https://t.me/office_bot?start=ob-") and len(url.split("start=")[1]) <= 64
+    assert ("setMySettings", MANAGER, {"can_manage_bots": True}) in tg.calls
     button = tg.sent()[-1]["reply_markup"]["keyboard"][0][0]["request_managed_bot"]
-    assert button["suggested_username"].endswith("bot") and len(button["suggested_username"]) <= 32
-    channels.on_manager({"managed_bot": {"user": {"id": 555}, "bot": {"id": 9, "username": "sharma_bot"}}})
+    assert button["suggested_username"].endswith("bot") and len(button["suggested_username"]) <= 32 and "hisaab" in tg.sent()[-1]["text"]
+    tg.makes_bot(client)
     state = client.get("/office/state", headers=key)
     assert state.json()["channels"]["telegram"] == {"ready": True, "owner": True, "bot": "sharma_bot"}
     assert "secret" not in state.text  # no token ever reaches a page
-    tg.says(f"/start {url.split('start=')[1]}")
-    assert "expired" in tg.sent()[-1]["text"]  # the link works once
+    assert any(e["kind"] == "connected" and "@sharma_bot" in e["text"] for e in state.json()["events"])
+    hook = next(c[2] for c in tg.calls if c[:2] == ("setWebhook", SHOP_BOT))
+    assert hook["url"] == f"https://office.example.com/telegram/bot/{tid}"
+    assert client.post(f"/telegram/bot/{tid}", json={"update_id": 1}).status_code == 401
+    assert onboarding.get(tid) and not onboarding.progress(tid)["live"]  # a shop never gets the other businesses' "office is open" message
+    assert client.get("/platform/onboarding", headers=PLATFORM).json() == []
 
 
 def test_a_telegram_link_expires_and_strangers_get_nothing(client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://office.example.com")
     tid, key, _ = launch(client)
     tg = FakeTelegram(monkeypatch, owner=777)
-    url = client.post("/office/telegram", headers=key).json()["url"]
-    counter.change(tid, lambda c: c.update(tg_code_until=(now_ist() - timedelta(minutes=1)).isoformat(timespec="seconds")), "channels")
-    tg.says(f"/start {url.split('start=')[1]}")
-    tg.says("atta 1 rupaye")
-    assert "office page" in tg.sent()[-1]["text"] and counter.shop(tid)["profile"]["items"][0]["price"] == 40
+    code = client.post("/office/telegram", headers=key).json()["url"].split("start=")[1]
+    onboarding.save(tid, telegram_code_until=(now_ist() - timedelta(minutes=1)).isoformat(timespec="seconds"))
+    tg.says(client, f"/start {code}")
+    assert "expired" in tg.sent()[-1]["text"]
+    tg.says(client, "atta 1 rupaye")
+    assert "scan the QR code" in tg.sent()[-1]["text"] and counter.shop(tid)["profile"]["items"][0]["price"] == 40
+    assert not counter.shop(tid)["channels"].get("tg_owner")
+
+
+def test_a_code_someone_scanned_works_for_nobody_else(client, monkeypatch):
+    tid, key, _, tg, url = linked(client, monkeypatch)
+    tg.says(client, f"/start {url.split('start=')[1]}", user=999)
+    assert "already used" in tg.sent()[-1]["text"] and counter.shop(tid)["channels"]["tg_owner"] == 555
+    tg.makes_bot(client, user=999)
+    assert not tenancy.get(tid).telegram_bot_token
+
+
+def test_the_owner_can_move_to_a_new_phone(client, monkeypatch):
+    tid, key, _, tg, _ = linked(client, monkeypatch)
+    tg.makes_bot(client)
+    code = client.post("/office/telegram", headers=key).json()["url"].split("start=")[1]
+    tg.says(client, f"/start {code}", user=556)
+    assert "@sharma_bot" in tg.sent()[-1]["text"] and "reply_markup" not in tg.sent()[-1]  # no second bot
+    assert counter.shop(tid)["channels"]["tg_owner"] == 556
 
 
 def test_telegram_customer_and_owner(client, monkeypatch):
     tid, key, page, tg, _ = linked(client, monkeypatch)
-    channels.on_manager({"managed_bot": {"user": {"id": 555}, "bot": {"id": 9, "username": "sharma_bot"}}})
-    monkeypatch.setattr(channels, "_handle", lambda t, th, text, lead: __import__("app_whatsapp.server", fromlist=["x"]).handle_customer(t, th, text, lead, None))
-    customer = lambda text: channels.on_shop(tid, {"message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42, "first_name": "Asha"}, "text": text}})  # noqa: E731
-    customer("atta kitne ka hai?")
-    assert "₹40" in tg.sent("2:shop-secret")[-1]["text"]
-    customer("5 kg atta bhej do")
+    tg.makes_bot(client)
+    tg.customer(client, tid, "/start")
+    assert "Atta" in tg.sent(SHOP_BOT)[-1]["text"]  # the greeting names what the shop sells
+    tg.customer(client, tid, "atta kitne ka hai?")
+    assert "₹40" in tg.sent(SHOP_BOT)[-1]["text"]
+    tg.customer(client, tid, "5 kg atta bhej do")
     ask = tg.sent()[-1]
     press = ask["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
-    channels.on_manager({"callback_query": {"id": "1", "from": {"id": 999}, "data": press}})  # a stranger's press does nothing
+    tg.manager(client, {"callback_query": {"id": "1", "from": {"id": 999}, "data": press}})  # a stranger's press does nothing
     assert client.get("/office/state", headers=key).json()["asks"]
-    channels.on_manager({"callback_query": {"id": "2", "from": {"id": 555}, "data": press}})
+    tg.manager(client, {"callback_query": {"id": "2", "from": {"id": 555}, "data": press}})
     assert client.get("/office/state", headers=key).json()["asks"] == []
-    customer("return hoga kya?")
+    tg.customer(client, tid, "return hoga kya?")
     question = tg.sent()[-1]["text"]
-    tg.says("3 din mein", reply_to_message={"text": question})
-    assert "3 din" in tg.sent("2:shop-secret")[-1]["text"]
-    tg.says("chini khatam")
+    tg.says(client, "3 din mein", reply_to_message={"text": question})
+    assert "3 din" in tg.sent(SHOP_BOT)[-1]["text"]
+    tg.says(client, "chini khatam")
     assert counter.shop(tid)["profile"]["items"][1]["out"]
+
+
+def test_a_test_chat_never_writes_to_the_owner(client, monkeypatch):
+    tid, key, _, tg, _ = linked(client, monkeypatch)
+    n = len(tg.sent())
+    from app_whatsapp.server import handle_customer
+    handle_customer(tenancy.get(tid), f"{tid}:dash-1", "5 kg atta bhej do", {}, None)
+    assert len(tg.sent()) == n
+
+
+def test_on_a_laptop_the_office_asks_telegram_itself(client, monkeypatch):
+    """No public address: the same shop, the same code, and the updates are fetched instead of received."""
+    tid, key, _ = launch(client)
+    tg, watched = FakeTelegram(monkeypatch), []
+    assert client.post("/office/telegram", headers=key).status_code == 503  # nothing could reach the bot yet
+    monkeypatch.setattr(telegram_bots, "watch", watched.append)
+    assert client.get("/office/state", headers=key).json()["channels"]["telegram"]["ready"]
+    code = client.post("/office/telegram", headers=key).json()["url"].split("start=")[1]
+    channels.on_manager({"message": {"chat": {"id": 555, "type": "private"}, "from": {"id": 555}, "text": f"/start {code}"}})
+    channels.on_manager({"managed_bot": {"user": {"id": 555}, "bot": {"id": 9, "username": "sharma_bot"}}})
+    assert watched == [tid] and tenancy.get(tid).telegram_bot_token == SHOP_BOT and not any(c[0] == "setWebhook" for c in tg.calls)
+
+    handled, rounds = [], iter([[{"update_id": 5}, {"update_id": 6}], [{"update_id": 6}]])
+
+    def updates(token, method, body, wait):
+        try:
+            return next(rounds)
+        except StopIteration:
+            raise telegram_bots.TelegramError("gone", 400, code=401)
+    monkeypatch.setattr(telegram_bots, "call", updates)
+    monkeypatch.setattr(channels, "_stop", __import__("threading").Event())
+    channels._poll(tid, SHOP_BOT, handled.append, ["message"], lambda: True)
+    assert [u["update_id"] for u in handled] == [5, 6]  # each once, and it stops when the bot is deleted
+
+
+def test_going_online_points_every_bot_at_the_server(client, monkeypatch):
+    tid, key, _ = launch(client)
+    tenancy.update(tid, telegram_bot_token=SHOP_BOT, telegram_bot_username="sharma_bot")  # made earlier, on the laptop
+    tg = FakeTelegram(monkeypatch)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://office.onrender.com")
+    monkeypatch.setattr(channels, "_stop", __import__("threading").Event())
+    channels._arrange_webhooks()
+    hooks = {c[1]: c[2] for c in tg.calls if c[0] == "setWebhook"}
+    assert hooks[MANAGER]["url"] == "https://office.onrender.com/telegram/manager" and "callback_query" in hooks[MANAGER]["allowed_updates"]
+    assert hooks[SHOP_BOT]["url"] == f"https://office.onrender.com/telegram/bot/{tid}"
 
 
 def test_the_evening_report_goes_out_once(client, monkeypatch):
@@ -383,71 +475,184 @@ def test_the_evening_report_goes_out_once(client, monkeypatch):
 
 def test_a_telegram_failure_never_shows_the_token(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda url, **k: (_ for _ in ()).throw(httpx.ConnectError(f"failed {url}")))
-    with pytest.raises(channels.ChannelError) as e:
-        channels.telegram("1:very-secret", "getMe")
-    assert "very-secret" not in str(e.value) and e.value.__cause__ is None
+    with pytest.raises(telegram_bots.TelegramError) as e:
+        telegram_bots.call("1:very-secret", "getMe")
+    assert "very-secret" not in str(e.value) and e.value.__suppress_context__
 
 
 # ---------- WhatsApp through Kapso ----------
-def kapso(client, monkeypatch):
-    tid, key, _ = launch(client)
-    monkeypatch.setenv("KAPSO_API_KEY", "kapso-secret")
-    monkeypatch.setenv("PUBLIC_URL", "https://office.example.com")
-    calls = []
+PID = "106540352242922"
 
-    def request(method, url, headers=None, json=None, params=None, timeout=None):
-        calls.append((method, url.split("/platform/v1")[1], json or params))
-        assert headers == {"X-API-Key": "kapso-secret"}
-        data = {"/customers": {"id": "c1"}, "/customers/c1/setup_links": {"url": "https://app.kapso.ai/setup/x"}}.get(calls[-1][1], {})
-        if calls[-1][1] == "/whatsapp/phone_numbers":
-            data = [{"phone_number_id": "PID9", "business_account_id": "W1", "display_phone_number": "+91 98000 00001"}]
+
+class FakeKapso:
+    def __init__(self, monkeypatch):
+        self.calls, self.hooks_work, self.up = [], True, True
+        monkeypatch.setenv("KAPSO_API_KEY", "kapso-secret")
+        monkeypatch.setenv("PUBLIC_URL", "https://office.example.com")
+        monkeypatch.setattr(httpx, "request", self.request)
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = url.split("/platform/v1")[1]
+        self.calls.append((method, path, json))
+        assert headers["X-API-Key"] == "kapso-secret"
+        number = {"phone_number_id": PID, "customer_id": "c1", "business_account_id": "77", "display_phone_number": "+91 98000 00001"}
+        if not self.up or path.endswith("/webhooks") and not self.hooks_work:
+            return httpx.Response(503, json={})
+        data = {"/customers": {"id": "c1"}, "/customers/c1/setup_links": {"id": "l1", "url": "https://app.kapso.ai/setup/x"},
+                "/whatsapp/phone_numbers?customer_id=c1": [number], f"/whatsapp/phone_numbers/{PID}": number}.get(path, {})
         return httpx.Response(200, json={"data": data})
-    monkeypatch.setattr(httpx, "request", request)
-    return tid, key, calls
+
+    def hooks(self):
+        return [c for c in self.calls if c[1].endswith("/webhooks")]
 
 
-def signed(client, body, secret=None):
+def on_kapso(client, monkeypatch):
+    tid, key, _ = launch(client)
+    fake = FakeKapso(monkeypatch)
+    return tid, key, fake
+
+
+def signed(client, body, event="whatsapp.message.received", secret=None):
     raw = json.dumps(body).encode()
-    sign = hmac.new((secret or channels.webhook_secret()).encode(), raw, hashlib.sha256).hexdigest()
-    return client.post("/webhook/kapso", content=raw, headers={"X-Webhook-Signature": sign, "Content-Type": "application/json"})
+    sign = hmac.new((secret or kapso.webhook_secret()).encode(), raw, hashlib.sha256).hexdigest()
+    return client.post("/webhook/kapso", content=raw, headers={"X-Webhook-Signature": sign, "X-Webhook-Event": event, "Content-Type": "application/json"})
+
+
+def incoming(text, mid, sender="919811122334", **more):
+    return {"message": {"id": mid, "type": "text", "from": sender, "text": {"body": text}, **more}, "conversation": {"contact_name": "Asha"}, "phone_number_id": PID}
+
+
+def outbox(monkeypatch):
+    sent = []
+    monkeypatch.setattr(httpx, "post", lambda url, json=None, headers=None, timeout=None: sent.append((url, headers, json)) or
+                        httpx.Response(200, json={"messages": [{"id": f"m{len(sent)}"}]}, request=httpx.Request("POST", url)))
+    return sent
 
 
 def test_whatsapp_sign_up_and_first_message(client, monkeypatch):
-    tid, key, calls = kapso(client, monkeypatch)
+    tid, key, fake = on_kapso(client, monkeypatch)
     assert client.post("/office/whatsapp", headers=key, json={"lang": "hi"}).json()["url"] == "https://app.kapso.ai/setup/x"
-    assert calls[1][2]["setup_link"]["allowed_connection_types"] == ["coexistence"]
+    link = fake.calls[1][2]["setup_link"]
+    assert link["allowed_connection_types"] == ["coexistence"]  # the number must never leave the owner's phone
+    # the owner closed Kapso's last page, so the office asks Kapso itself
     assert client.post("/office/whatsapp/check", headers=key).json() == {"connected": True}
-    hook = calls[-1][2]["whatsapp_webhook"]
-    assert hook["url"] == "https://office.example.com/webhook/kapso" and hook["kind"] == "meta"
-    sent = []
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, headers=None, timeout=None: sent.append((url, headers, json)) or httpx.Response(200, json={"messages": [{"id": "m"}]}, request=httpx.Request("POST", url)))
-    message = wa_message("PID9", "919811122334", "atta kitne ka hai?", "k1")
-    assert signed(client, message, "wrong").status_code == 401 and client.post("/webhook/kapso", json=message).status_code == 401
-    assert client.post("/webhook", json=message).status_code >= 400 and not sent  # no way round the signature
+    assert client.post("/office/whatsapp/check", headers=key).json() == {"connected": True}
+    assert len(fake.hooks()) == 1
+    hook = fake.hooks()[0][2]["whatsapp_webhook"]
+    assert hook["url"] == "https://office.example.com/webhook/kapso" and "whatsapp.message.sent" in hook["events"]
+    assert hook["secret_key"] == kapso.webhook_secret() and "kapso-secret" not in hook["secret_key"]
+    assert client.get("/office/state", headers=key).json()["channels"]["whatsapp"]["number"] == "+91 98000 00001"
+    sent = outbox(monkeypatch)
+    message = incoming("atta kitne ka hai?", "k1")
+    assert signed(client, message, secret="wrong").status_code == 401 and client.post("/webhook/kapso", json=message).status_code == 401
+    assert client.post("/webhook", json=wa_message(PID, "919811122334", "atta kitne ka hai?", "k0")).status_code >= 400 and not sent  # no way round the signature
     assert signed(client, message).status_code == 200
     url, headers, payload = sent[-1]
-    assert url == "https://api.kapso.ai/meta/whatsapp/v24.0/PID9/messages" and headers == {"X-API-Key": "kapso-secret"}
+    assert url == f"https://api.kapso.ai/meta/whatsapp/v24.0/{PID}/messages" and headers == {"X-API-Key": "kapso-secret"}
     assert "₹40" in payload["text"]["body"] and payload["to"] == "919811122334"
     signed(client, message)
     assert len(sent) == 1  # the same message twice is answered once
     assert "kapso-secret" not in client.get("/office/state", headers=key).text
 
 
+def test_a_number_is_not_called_connected_until_its_messages_arrive(client, monkeypatch):
+    tid, key, fake = on_kapso(client, monkeypatch)
+    client.post("/office/whatsapp", headers=key, json={})
+    fake.hooks_work = False
+    assert client.post("/office/whatsapp/check", headers=key).status_code == 502
+    assert not tenancy.get(tid).whatsapp_ready()
+    event = {"phone_number_id": PID, "customer": {"id": "c1"}}
+    assert signed(client, event, "whatsapp.phone_number.created").status_code == 503  # so Kapso sends it again
+    fake.hooks_work, fake.up = True, False
+    assert signed(client, event, "whatsapp.phone_number.created").status_code == 503  # Kapso down at the lookup is no reason to give up
+    fake.up = True
+    assert signed(client, event, "whatsapp.phone_number.created").status_code == 200 and tenancy.get(tid).whatsapp_ready()
+
+
 def test_riya_stays_quiet_while_the_owner_types(client, monkeypatch):
-    tid, key, _ = kapso(client, monkeypatch)
+    tid, key, _ = on_kapso(client, monkeypatch)
     client.post("/office/whatsapp", headers=key, json={})
     client.post("/office/whatsapp/check", headers=key)
-    sent = []
-    monkeypatch.setattr(httpx, "post", lambda url, json=None, **k: sent.append(json) or httpx.Response(200, json={"messages": [{"id": "m"}]}, request=httpx.Request("POST", url)))
-    signed(client, {"entry": [{"changes": [{"field": "smb_message_echoes", "value": {"metadata": {"phone_number_id": "PID9"}, "message_echoes": [{"from": "9198", "to": "919811122334", "id": "e1", "type": "text"}]}}]}]})
-    signed(client, wa_message("PID9", "919811122334", "atta kitne ka hai?", "k2"))
+    sent = outbox(monkeypatch)
+    ours = {"message": {"id": "o1", "type": "text", "to": "919811199999", "kapso": {"origin": "cloud_api", "status": "sent"}}, "phone_number_id": PID}
+    typed = {"message": {"id": "o2", "type": "text", "to": "919811122334", "kapso": {"origin": "business_app", "status": "sent"}}, "phone_number_id": PID}
+    signed(client, ours, "whatsapp.message.sent")
+    signed(client, typed, "whatsapp.message.sent")
+    signed(client, incoming("atta kitne ka hai?", "k2"))
+    signed(client, incoming("", "k3", type="image"))  # nor does a photo get "text messages only"
     assert not sent
-    signed(client, wa_message("PID9", "919811199999", "atta kitne ka hai?", "k3"))
+    signed(client, incoming("atta kitne ka hai?", "k4", sender="919811199999"))  # our own replies don't count as the owner typing
     assert len(sent) == 1
 
 
 def test_whatsapp_needs_a_public_address_and_a_key(client, monkeypatch):
     _, key, _ = launch(client)
-    assert client.post("/office/whatsapp", headers=key, json={}).status_code == 409
-    assert client.post("/office/telegram", headers=key).status_code == 409
+    assert client.post("/office/whatsapp", headers=key, json={}).status_code == 503
+    assert client.post("/office/telegram", headers=key).status_code == 503
     assert client.get("/office/state", headers=key).json()["channels"]["whatsapp"]["ready"] is False
+
+
+# ---------- missed calls ----------
+def missed(client, url, **payload):
+    return client.post(url.split("example.com")[1], json=payload)
+
+
+def test_a_missed_call_waits_in_the_office_until_it_is_answered(client, monkeypatch):
+    tid, key, page, tg, _ = linked(client, monkeypatch)
+    url = client.get("/office/state", headers=key).json()["calls"]["webhook"]
+    assert url.startswith(f"https://office.example.com/missed-call/{tid}?token=")
+    assert client.post(f"/missed-call/{tid}?token=wrong", json={"caller": "9811122334"}).status_code == 401
+    assert missed(client, url, caller="9811122334").json()["outcome"] == "owner_only"
+    told = tg.sent()[-1]["text"]
+    assert "+919811122334" in told and "https://wa.me/919811122334?text=" in told and page.split("/")[-1] in told  # one tap, from the owner's own phone
+    missed(client, url, caller="9811122334")  # they ring again
+    assert tg.sent()[-1]["text"] == told and len([x for x in tg.sent() if "Missed call" in x["text"]]) == 1
+    missed(client, url, caller="9811100000")
+    calls = client.get("/office/state", headers=key).json()["calls"]
+    assert calls["missed"] == 2 and [c["phone"] for c in calls["list"]] == ["+919811100000", "+919811122334"]
+    assert any(e["kind"] == "missed" and e["desk"] == "calls" for e in client.get("/office/state", headers=key).json()["events"])
+    assert "2 call chhoot gaye. 2 ko wapas call karna hai." in client.get("/office/report", headers=key).json()["text"]
+    client.post(f"/office/missed/{calls['list'][0]['id']}/done", headers=key)
+    assert [c["phone"] for c in client.get("/office/state", headers=key).json()["calls"]["list"]] == ["+919811122334"]
+    _, other, _ = launch(client, ENGLISH)
+    client.post(f"/office/missed/{calls['list'][1]['id']}/done", headers=other)  # another shop can't tick it off
+    assert len(missed_calls.waiting(tenancy.get(tid))) == 1
+
+
+def test_a_caller_who_wrote_today_is_answered_by_riya(client, monkeypatch):
+    tid, key, fake = on_kapso(client, monkeypatch)
+    client.post("/office/whatsapp", headers=key, json={})
+    client.post("/office/whatsapp/check", headers=key)
+    sent = outbox(monkeypatch)
+    signed(client, incoming("आटा कितने का है?", "k9"))
+    url = client.get("/office/state", headers=key).json()["calls"]["webhook"]
+    assert missed(client, url, caller="9811122334").json()["outcome"] == "messaged"
+    assert "आपका कॉल" in sent[-1][2]["text"]["body"] and sent[-1][2]["to"] == "919811122334"  # in the language they write in
+    chat = client.get("/office/chat", headers=key, params={"thread_id": f"{tid}:wa-919811122334"}).json()
+    assert "आपका कॉल" in chat[-1]["text"] and client.get("/office/state", headers=key).json()["calls"]["list"] == []
+
+
+def test_someone_who_writes_after_calling_needs_no_call_back(client, monkeypatch):
+    tid, key, fake = on_kapso(client, monkeypatch)
+    client.post("/office/whatsapp", headers=key, json={})
+    client.post("/office/whatsapp/check", headers=key)
+    outbox(monkeypatch)
+    missed_calls.handle(tenancy.get(tid), {"caller": "9811122334"}, now_ist() - timedelta(minutes=5))
+    assert len(missed_calls.waiting(tenancy.get(tid))) == 1
+    signed(client, incoming("atta kitne ka hai?", "k10"))
+    assert missed_calls.waiting(tenancy.get(tid)) == []
+
+
+def test_the_owner_adds_a_call_by_hand(client, monkeypatch):
+    _, key, _ = launch(client)
+    assert client.post("/office/missed", headers=key, json={"phone": "98111 22334"}).json()["outcome"] == "owner_only"
+    row = client.get("/office/state", headers=key).json()["calls"]["list"][0]
+    assert row["phone"] == "+919811122334" and "/try/" not in row["link"]  # a laptop's address is no use to a customer
+    assert client.post("/office/missed", headers=key, json={"phone": "12345678"}).status_code == 400
+
+
+def test_the_other_businesses_keep_their_team_view(client):
+    _, key = add_broker(client, "Verma Realty")
+    assert client.get("/office/data", headers=key).status_code == 200 and client.get("/team").status_code == 200
+    _, shop_key, _ = launch(client)
+    assert client.get("/office/data", headers=shop_key).status_code == 404

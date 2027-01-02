@@ -41,3 +41,12 @@ reply checks. Prices, shops and counts are samples. Photos added in sample mode 
 
 **Connect live server** needs a garments shop's API key (not the platform key) and a server with the garments
 services switched on. The server must allow this page's address in `CORS_ORIGINS`.
+
+## Office demo (`office.html`)
+
+"Your office, while you sleep": a 35-second scripted night for one business, in English or Hindi. A customer writes at 11:42 PM
+on the phone at left while the agents at their desks answer, spot a serious buyer, wait for the owner's YES, win back a missed
+call, line up payment reminders and send the 8:30 brief. It ends with a staffing-cost calculator to change with the client.
+Pick the trade and type the business name before pressing Play, or preset them: `office.html?trade=garments&lang=hi&firm=Balaji%20Fashions`.
+Sample data only; nothing is sent. The live version of the floor is `/team` on the server. Shops opened from `/launch` have
+their own office at `/office`.

@@ -25,7 +25,7 @@ from src.util.india import indian_grouping, now_ist
 
 KEEP_DAYS = 60
 BY_BOOKING = {"salon", "clinic", "coaching", "travel", "auto", "property"}
-STAFF = {"reception": ("Riya", "रिया"), "sales": ("Arjun", "अर्जुन"), "accounts": ("Munim ji", "मुनीम जी"), "follow": ("Meera", "मीरा")}
+STAFF = {"reception": ("Riya", "रिया"), "sales": ("Arjun", "अर्जुन"), "accounts": ("Munim ji", "मुनीम जी"), "follow": ("Meera", "मीरा"), "calls": ("Kabir", "कबीर")}
 
 # ---------- words customers use ----------
 _L = lambda s: s.split("|")  # noqa: E731
@@ -494,6 +494,21 @@ def change(tenant_id: str, edit, part: str = "profile") -> dict:
         return data
 
 
+def connected(tenant_id: str, channel: str, label: str = "") -> None:
+    """WhatsApp or the shop's Telegram bot has just been connected: the office says so, on the page and on the floor."""
+    if not shop(tenant_id):
+        return
+    if channel == "WhatsApp":
+        change(tenant_id, lambda c: c.update(wa_number=label), "channels")
+    with db.connect() as conn:
+        event(conn, tenant_id, "reception", "connected", f"{channel} {label}".strip())
+
+
+def link_owner(tenant_id: str, telegram_user: int) -> None:
+    """This person runs the shop: the office asks them on Telegram from now on."""
+    change(tenant_id, lambda c: c.update(tg_owner=telegram_user, tg_linked=_now()), "channels")
+
+
 def event(conn, tenant_id: str, desk: str, kind: str, text: str, thread_id: str = "", value: float = 0) -> None:
     conn.execute("INSERT INTO shop_events (tenant_id, desk, kind, text, thread_id, value, at) VALUES (?,?,?,?,?,?,?)",
                  (tenant_id, desk, kind, triage.mask(text)[:400], thread_id, value, _now()))
@@ -546,6 +561,11 @@ def turn(t: Tenant, thread_id: str, text: str, lead: dict) -> dict:
             for table in ("shop_chat", "shop_events"):
                 conn.execute(f"DELETE FROM {table} WHERE tenant_id = ? AND at < ?", (t.id, old))
     return {**r, "needs_human": bool(r["ask"]), "ask_no": no, "lead": {**lead, "phone": phone or lead.get("phone")}, "who": who}
+
+
+def is_quiet(tenant_id: str, thread_id: str) -> bool:
+    with db.connect() as conn:
+        return (thread(conn, tenant_id, thread_id)["quiet_until"] or "") > _now()
 
 
 def owner_is_talking(tenant_id: str, thread_id: str, hours: float = 2) -> None:
