@@ -38,9 +38,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import backup, business, campaigns, inbox, lead_fit, services, tenancy, trace, triage
+from src import backup, business, campaigns, channels, counter, inbox, lead_fit, office, services, tenancy, trace, triage
 from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
 from app_whatsapp.desk import desk_routes
+from app_whatsapp.office_api import launch_routes, office_routes, public_routes
 from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
@@ -100,6 +101,8 @@ async def lifespan(_app):
     stops = []
     if os.getenv("INSTAGRAM_ACCOUNTS"):
         stops.append(instagram.start(handle_customer))
+    if os.getenv("OFFICE_BOT_TOKEN"):
+        stops.append(channels.start(lambda t, thread_id, text, lead: handle_customer(t, thread_id, text, lead, reply_to=None)))
     if os.getenv("ROUTINES_ENABLED", "1") != "0":
         from src.routines import start_background
         stops.append(start_background())
@@ -168,6 +171,8 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
 
     Fraud, complaints, money disputes and requests for a person skip the assistant: someone from the business answers.
     """
+    if t.business_type == "shop" and counter.shop(t.id):
+        return _shop_turn(t, thread_id, text, lead, reply_to)
     if urgent := triage.route(text):
         return _hand_to_person(t, thread_id, text, lead, reply_to, urgent)
     answer = business.lookup(t.id, text)
@@ -185,6 +190,17 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     except sqlite3.Error:
         logger.exception("Could not save a suggested FAQ")
     return result
+
+
+def _shop_turn(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str]) -> dict:
+    """Shops opened from /launch answer from what the owner said. Their office page replaces the inbox."""
+    r = counter.turn(t, thread_id, text, lead)
+    if r["reply"] and reply_to:
+        send_whatsapp(reply_to, r["reply"], t)
+    if r["ask"]:
+        channels.tell_owner(t, r, text)
+    return {"reply": r["reply"], "approval_code": None, "lead_score": {}, "approval_summary": None,
+            "criteria": {}, "lead": r["lead"], "matches": [], "needs_human": r["needs_human"], "kind": r["kind"]}
 
 
 def _queue(t: Tenant, thread_id: str, text: str, lead: dict, topic: str, why: str, urgent: bool = False) -> None:
@@ -312,13 +328,29 @@ async def receive(request: Request, background: BackgroundTasks):
         given = request.headers.get("X-Hub-Signature-256", "")
         if not any(hmac.compare_digest("sha256=" + hmac.new(s.encode(), body, hashlib.sha256).hexdigest(), given) for s in app_secrets):
             raise HTTPException(401, "Bad signature")
-    data = await request.json()
+    return _accept(await request.json(), background)
+
+
+@app.post("/webhook/kapso")
+async def receive_kapso(request: Request, background: BackgroundTasks):
+    """The same Meta messages, for numbers connected through Kapso, which signs them its own way."""
+    body = await request.body()
+    if not channels.signed_by_kapso(body, request.headers.get("X-Webhook-Signature", "")):
+        raise HTTPException(401, "Bad signature")
+    return _accept(await request.json(), background)
+
+
+def _accept(data: dict, background: BackgroundTasks) -> dict:
     for entry in data.get("entry", []):
         for change in entry.get("changes", []):
             value = change.get("value", {})
             for status in value.get("statuses", []):  # delivery receipts for messages we sent
                 campaigns.apply_status(status)
                 inbox.apply_status(status)
+            for echo in value.get("message_echoes", []):  # the owner typed this in their own WhatsApp Business app
+                t = tenancy.by_phone_number_id((value.get("metadata") or {}).get("phone_number_id"))
+                if t and t.business_type == "shop" and echo.get("to"):
+                    counter.owner_is_talking(t.id, _thread(t, f"wa-{_digits(echo['to'])}"))
             if not value.get("messages"):
                 continue
             t = tenancy.by_phone_number_id((value.get("metadata") or {}).get("phone_number_id"))
@@ -372,6 +404,12 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         return
     try:
         broker = _digits(t.broker_number())
+        if broker and _digits(sender) == broker and t.business_type == "shop":
+            try:
+                send_whatsapp(sender, office.owner_says(t, text)["text"], t)
+            except (ValueError, LookupError) as exc:
+                send_whatsapp(sender, str(exc), t)
+            return
         if broker and _digits(sender) == broker:
             m = re.match(r"\s*(yes|no|haan|nahi)\s+([0-9a-f]{4})\b\s*(.*)", text, re.I | re.S)
             if not m and services.enabled():
@@ -931,5 +969,8 @@ def platform_page():
 
 protected.include_router(owner_routes(current_tenant))
 protected.include_router(desk_routes(current_tenant))
+protected.include_router(office_routes(current_tenant))
+platform.include_router(launch_routes())
+app.include_router(public_routes(handle_customer))
 app.include_router(protected)
 app.include_router(platform)

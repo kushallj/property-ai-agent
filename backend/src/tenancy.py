@@ -22,8 +22,9 @@ from src.util.india import now_ist
 DEFAULT = db.DEFAULT_TENANT
 EDITABLE = ("name", "assistant_name", "broker_whatsapp", "whatsapp_phone_number_id", "whatsapp_token",
             "whatsapp_business_account_id", "whatsapp_app_secret", "daily_limit", "ai_monthly_limit",
-            "campaign_hours", "status", "notes", "business_type")
-BUSINESS_TYPES = ("real_estate", "garments", "construction", "jewellery")
+            "campaign_hours", "status", "notes", "business_type", "whatsapp_provider")
+# "shop" is any trade, opened from /launch and answered by src/counter.py from what the owner said.
+BUSINESS_TYPES = ("real_estate", "garments", "construction", "jewellery", "shop")
 # Shops answered by the Rust services, each with its own pack in services/packs/<type>.json.
 SERVICE_TYPES = ("garments", "jewellery")
 SECRETS = ("whatsapp_token", "whatsapp_app_secret")
@@ -46,6 +47,7 @@ class Tenant:
     notes: Optional[str] = None
     created_at: Optional[str] = None
     business_type: Optional[str] = "real_estate"
+    whatsapp_provider: Optional[str] = None  # None is Meta directly; "kapso" when the number was connected through Kapso
 
     @property
     def uses_services(self) -> bool:
@@ -66,6 +68,8 @@ class Tenant:
 
     def wa_token(self) -> Optional[str]:
         # One Meta app (as a Tech Provider) can send for many numbers with one token, so others may share it.
+        if self.whatsapp_provider == "kapso":
+            return os.getenv("KAPSO_API_KEY")
         return self.whatsapp_token or os.getenv("WHATSAPP_TOKEN")
 
     def wa_business_account_id(self) -> Optional[str]:
@@ -162,7 +166,7 @@ def webhook_secrets() -> list[str]:
 
 
 def any_whatsapp_live() -> bool:
-    return bool(os.getenv("WHATSAPP_TOKEN")) or any(t.whatsapp_token for t in list_all())
+    return bool(os.getenv("WHATSAPP_TOKEN")) or any(t.whatsapp_token or t.whatsapp_provider for t in list_all())
 
 
 def _slug(name: str) -> str:

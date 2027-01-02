@@ -79,5 +79,9 @@ services:
         sync: false              # optional; default Authorization (sent as Bearer <key>)
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: OFFICE_BOT_TOKEN
+        sync: false              # one Telegram bot that creates each shop's own bot
+      - key: KAPSO_API_KEY
+        sync: false              # lets shops connect their own WhatsApp number
       - key: CORS_ORIGINS
         value: https://property-demo-rho.vercel.app,https://garments-demo-one.vercel.app   # demo pages that may call this API (comma-separated)

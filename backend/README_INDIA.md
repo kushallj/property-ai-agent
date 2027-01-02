@@ -75,6 +75,22 @@ everyone; if a broker uses their own Meta app, store their token and app secret 
 The broker that existed before this change is `default`: its settings still come from the environment
 (`FIRM_NAME`, `WHATSAPP_*`, `BROKER_WHATSAPP`), and its data was kept as is.
 
+## Opening a shop's office
+
+For any small business, not only brokers. Open `/launch` with the platform key, let the owner speak or paste a price
+list, and press Open. That creates a business of type `shop` and three pages:
+
+| Page | Who | Login |
+|---|---|---|
+| `/launch` | You | Platform key |
+| `/office` | The owner | Their key, carried after `#` in their link |
+| `/try/<code>` | Customers | None; the code is random and messages are limited |
+
+Shops use no AI model. `src/setup_reader.py` turns speech into a shop, `src/counter.py` answers customers from it, and
+`src/office.py` runs the owner's side: approvals, teaching, udhaar, stock and the report. `src/channels.py` connects
+Telegram (`OFFICE_BOT_TOKEN`) and WhatsApp through Kapso (`KAPSO_API_KEY`, needs a public https address).
+The sales script and costs are in `../reports/Launch in one meeting.md`.
+
 ## WhatsApp campaigns
 
 Send an approved WhatsApp template to a contact list, and let the AI agent handle every reply.

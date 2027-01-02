@@ -142,13 +142,29 @@ CREATE TABLE IF NOT EXISTS bank_credits (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, mark TEXT, day TEXT, text TEXT, amount INTEGER,
     state TEXT DEFAULT 'new', UNIQUE (tenant_id, mark)
 );
+-- Shops opened from /launch. The profile holds what the owner said; the rest is what really happened in their office.
+CREATE TABLE IF NOT EXISTS shops (tenant_id TEXT PRIMARY KEY, code TEXT UNIQUE, profile TEXT, channels TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS shop_threads (
+    tenant_id TEXT, thread_id TEXT, name TEXT, phone TEXT, memory TEXT, value REAL, quiet_until TEXT, state TEXT, at TEXT,
+    PRIMARY KEY (tenant_id, thread_id)
+);
+CREATE TABLE IF NOT EXISTS shop_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, thread_id TEXT, who TEXT, text TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS idx_shop_chat ON shop_chat (tenant_id, thread_id, id);
+CREATE TABLE IF NOT EXISTS shop_asks (
+    tenant_id TEXT, no INTEGER, thread_id TEXT, name TEXT, phone TEXT, kind TEXT, topic TEXT, text TEXT, what TEXT, value REAL,
+    lang TEXT, state TEXT, answer TEXT, at TEXT, decided_at TEXT, PRIMARY KEY (tenant_id, no)
+);
+CREATE TABLE IF NOT EXISTS shop_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, desk TEXT, kind TEXT, text TEXT, thread_id TEXT, value REAL, at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shop_events ON shop_events (tenant_id, id);
 """
 
 # Columns added after the first release. Older databases get them on first connect;
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
-    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'"},
+    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'",
               "outcome": "TEXT", "outcome_at": "TEXT"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},

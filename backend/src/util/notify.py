@@ -31,8 +31,14 @@ def whatsapp_configured(tenant: "Optional[Tenant]" = None) -> bool:
     return _tenant(tenant).whatsapp_ready()
 
 
-def _graph_url(path: str) -> str:
-    return f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION', 'v21.0')}/{path}"
+KAPSO = "https://api.kapso.ai"
+
+
+def _api(t: "Tenant", path: str) -> tuple[str, dict]:
+    """Address and login for this account: Meta directly, or through Kapso when the number was connected there."""
+    if t.whatsapp_provider == "kapso":
+        return f"{KAPSO}/meta/whatsapp/v24.0/{path}", {"X-API-Key": t.wa_token() or ""}
+    return f"https://graph.facebook.com/{os.getenv('WHATSAPP_API_VERSION', 'v21.0')}/{path}", {"Authorization": f"Bearer {t.wa_token()}"}
 
 
 def send_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> bool:
@@ -53,8 +59,8 @@ def deliver_whatsapp(to: str, text: str, tenant: "Optional[Tenant]" = None) -> t
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "text",
                "text": {"preview_url": False, "body": text[:4096]}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
+        url, login = _api(t, f"{t.wa_phone_number_id()}/messages")
+        r = httpx.post(url, json=payload, headers=login, timeout=15)
         r.raise_for_status()
     except httpx.HTTPError as exc:
         logger.error("WhatsApp send for %s to %s failed: %s", t.id, to, exc)
@@ -78,8 +84,8 @@ def send_whatsapp_image(to: str, url: str, caption: str = "", tenant: "Optional[
         return False
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "image", "image": {"link": url, "caption": caption[:1024]}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=15)
+        url, login = _api(t, f"{t.wa_phone_number_id()}/messages")
+        r = httpx.post(url, json=payload, headers=login, timeout=15)
         r.raise_for_status()
         return True
     except httpx.HTTPError as exc:
@@ -106,8 +112,8 @@ def send_template(to: str, template_name: str, language: str, body_params: list[
     payload = {"messaging_product": "whatsapp", "to": to.lstrip("+"), "type": "template",
                "template": {"name": template_name, "language": {"code": language}, "components": components}}
     try:
-        r = httpx.post(_graph_url(f"{t.wa_phone_number_id()}/messages"), json=payload,
-                       headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=20)
+        url, login = _api(t, f"{t.wa_phone_number_id()}/messages")
+        r = httpx.post(url, json=payload, headers=login, timeout=20)
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         return False, None, 1, "Could not connect"
     except httpx.HTTPError:
@@ -125,8 +131,8 @@ def list_templates(tenant: "Optional[Tenant]" = None) -> list[dict]:
     waba = t.wa_business_account_id()
     if not (waba and t.wa_token()):
         return []
-    r = httpx.get(_graph_url(f"{waba}/message_templates"), params={"fields": "name,language,status,category,components", "limit": 200},
-                  headers={"Authorization": f"Bearer {t.wa_token()}"}, timeout=20)
+    url, login = _api(t, f"{waba}/message_templates")
+    r = httpx.get(url, params={"fields": "name,language,status,category,components", "limit": 200}, headers=login, timeout=20)
     r.raise_for_status()
     out = []
     for tpl in r.json().get("data", []):

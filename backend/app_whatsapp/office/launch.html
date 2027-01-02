@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1b3a8c">
+<title>Open a shop</title>
+<link rel="stylesheet" href="/office-files/office.css">
+<style>
+.launch{max-width:1320px;margin:0 auto;padding:22px 24px 40px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:36px;align-items:start}
+.launch>header{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
+.ask{display:grid;gap:16px}
+.ask h1{font-size:34px;line-height:1.25;font-weight:800;max-width:17em}
+.pad{position:relative}.pad textarea{min-height:200px;max-height:52vh;field-sizing:content;font-size:20px;line-height:1.55;padding:16px 84px 16px 18px;border-width:2px}
+.pad .mic{position:absolute;right:16px;top:16px;width:60px;height:60px;min-width:60px}.pad .mic svg{width:30px;height:30px}
+.q{background:#fff;border:2px solid var(--blue);border-radius:6px;padding:16px;display:grid;gap:12px}
+.q label{font-size:21px;font-weight:700;line-height:1.4}
+/* the shop front, painted while they speak */
+.front{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:0 18px;align-items:end;border-bottom:10px solid #8b978f}
+.front .signboard{grid-column:1/-1;padding:16px 18px;min-height:104px;display:grid;place-items:center;font-size:clamp(30px,4.4vw,58px);overflow-wrap:anywhere}
+.front .signboard.empty{color:rgba(255,200,61,.45);text-shadow:none;font-size:26px}
+.awning{grid-column:1/-1;height:34px;background:repeating-linear-gradient(90deg,var(--red) 0 34px,#fff 34px 68px);clip-path:polygon(0 0,100% 0,100% 62%,98% 100%,95% 62%,92% 100%,89% 62%,86% 100%,83% 62%,80% 100%,77% 62%,74% 100%,71% 62%,68% 100%,65% 62%,62% 100%,59% 62%,56% 100%,53% 62%,50% 100%,47% 62%,44% 100%,41% 62%,38% 100%,35% 62%,32% 100%,29% 62%,26% 100%,23% 62%,20% 100%,17% 62%,14% 100%,11% 62%,8% 100%,5% 62%,2% 100%,0 62%);margin-bottom:10px}
+.door{min-height:330px;background:repeating-linear-gradient(180deg,#6f8790 0,#a9bcc3 4px,#93a8b0 12px,#61777f 19px,#4f646c 21px);border:8px solid #40525a;border-bottom:0;display:grid;align-content:center;justify-items:center;gap:10px;padding:18px;text-align:center}
+.door p{background:var(--paper);border-radius:3px;padding:6px 12px;font-weight:700;max-width:100%;overflow-wrap:anywhere}
+.door p.trade{background:var(--yellow);font-size:20px}
+.board{background:#1f4a3d;border:8px solid #7a4a22;color:#fff;padding:12px 14px;align-self:start;min-height:200px;max-height:330px;overflow-y:auto}
+.board h2{color:var(--yellow);font-size:18px;text-align:center;margin-bottom:6px}
+.board td{border-color:rgba(255,255,255,.16);padding:4px 0;font-size:15px}.board tr{animation:fresh2 .9s}
+.board button{background:none;min-height:0;padding:0 0 0 8px;color:#ffb3aa;font-size:18px;line-height:1}
+@keyframes fresh2{0%{background:rgba(255,200,61,.5)}}
+.pop{animation:pop .35s}@keyframes pop{0%{transform:scale(.85);opacity:.3}70%{transform:scale(1.04)}}
+.openit{margin-top:16px;width:100%;min-height:68px;font-size:24px;background:var(--red)}.openit:hover{background:#8d1720}
+@media (max-width:980px){.launch{grid-template-columns:minmax(0,1fr);gap:22px;padding:14px}.ask h1{font-size:26px}.front{grid-template-columns:minmax(0,1fr)}.board{max-height:none;margin-bottom:14px;min-height:0}.door{min-height:200px;order:3}}
+@media (prefers-reduced-motion:reduce){.pop,.board tr{animation:none}}
+</style>
+</head>
+<body>
+<form id="gate" hidden style="max-width:460px;margin:14vh auto;padding:0 20px;display:grid;gap:14px">
+  <h2>Platform key</h2><p class="soft">The ADMIN_API_KEY from your server settings. It is kept only until this tab closes.</p>
+  <input id="key" type="password" autocomplete="off" aria-label="Platform key"><button>Continue</button><p class="note bad" id="gateBad" hidden></p>
+</form>
+<main class="launch" id="app" hidden>
+  <header><button class="plain" id="fresh"></button><button class="plain" id="lang"></button></header>
+  <div class="ask">
+    <h1 id="title"></h1>
+    <div class="pad"><textarea id="text" maxlength="20000"></textarea><button type="button" class="mic" id="mic"></button></div>
+    <p class="soft" id="hint"></p>
+    <form class="row" id="web"><input id="url" inputmode="url" autocomplete="off"><button class="plain" id="fetch"></button></form>
+    <div id="next" aria-live="polite"></div>
+    <p class="note bad" id="bad" role="alert" hidden></p>
+  </div>
+  <div>
+    <div class="front" id="front"><div class="signboard" id="sign"></div><div class="awning"></div><div class="door" id="door"></div><div class="board"><h2 id="boardTitle"></h2><table><tbody id="items"></tbody></table></div></div>
+    <button class="openit" id="open" disabled></button>
+    <p class="soft" id="ready" style="margin-top:10px"></p>
+  </div>
+</main>
+<script src="/office-files/kit.js"></script>
+<script>
+"use strict";
+const T = {
+  title: ["Tell me about your shop, the way you'd tell a friend.", "अपनी दुकान के बारे में बताइए, जैसे किसी दोस्त को बताते हैं।"], other: ["हिन्दी", "English"], fresh: ["New client", "नया ग्राहक"],
+  ph: ["My shop is Sharma Kirana in Sadar Bazaar, Meerut. Atta 40 rupees a kilo, sugar 45. Open 8 am to 10 pm, closed Sunday. Free delivery above 500.", "मेरी दुकान का नाम शर्मा किराना है, सदर बाज़ार, मेरठ में। आटा 40 रुपये किलो, चीनी 45 रुपये किलो। सुबह 8 से रात 10 बजे तक, रविवार बंद। 500 से ऊपर डिलीवरी फ्री।"],
+  hint: ["Name, place, what you sell and for how much, timings. In any order. You can also paste a price list here.", "नाम, जगह, क्या बेचते हैं और कितने में, समय। जैसे मन हो वैसे बोलिए। रेट लिस्ट यहां पेस्ट भी कर सकते हैं।"],
+  url: ["Or the shop's website", "या दुकान की वेबसाइट"], read: ["Read it", "पढ़िए"], listening: ["Listening. Press again when you're done.", "सुन रहे हैं। हो जाए तो फिर दबाइए।"], micno: ["The microphone works in Chrome or Edge, on https or this computer. Type or paste here instead.", "माइक Chrome या Edge में चलता है। यहां लिख या पेस्ट कर दीजिए।"],
+  sign: ["Your shop's name", "आपकी दुकान का नाम"], rates: ["Rates", "रेट"], open: ["Open {n}", "{n} खोलिए"], opening: ["Opening…", "खुल रहा है…"], openempty: ["Say the shop's name first", "पहले दुकान का नाम बोलिए"],
+  ready: ["Riya can already answer {a} of the {b} things customers usually ask in this trade. The rest can wait.", "इस काम में ग्राहक जो {b} बातें पूछते हैं, उनमें से {a} के जवाब रिया दे सकती है। बाकी बाद में भी बता सकते हैं।"], add: ["Add", "जोड़िए"], skip: ["Skip", "छोड़िए"], remove: ["Remove {x}", "{x} हटाइए"], more: ["and {n} more", "और {n}"],
+};
+const say = (k, v) => Lang.text(T, k, v);
+let key = sessionStorage.getItem("platformKey") || "", P = null, answers = {}, skipped = new Set(), removed = new Set(), timer = 0, turn = 0, webText = "";
+
+const TOPIC = { hours: "🕘", location: "📍", delivery: "🛵", payment: "💳", returns: "↩️", minimum: "📦", booking: "📅", gst: "🧾", warranty: "🛡️", parking: "🅿️" };
+function show() {
+  const name = P?.name || "", sign = $("#sign"); if (sign.textContent !== (name || say("sign"))) { sign.textContent = name || say("sign"); sign.classList.toggle("empty", !name); if (name) { sign.classList.remove("pop"); void sign.offsetWidth; sign.classList.add("pop"); } }
+  const old = new Set([...$("#door").children].map(x => x.textContent));
+  $("#door").replaceChildren(...(P && (P.items.length || Object.keys(P.facts).length) ? [el("p", { class: "trade" }, P.trade_name[Lang.now] + (P.city ? ", " + P.city : ""))] : []), ...Object.entries(P?.facts || {}).map(([k, v]) => el("p", {}, `${TOPIC[k] || ""} ${k === "hours" && Lang.now === "hi" ? P.hours_hi : v}`)));
+  for (const x of $("#door").children) if (!old.has(x.textContent)) x.classList.add("pop");
+  const items = (P?.items || []).filter(i => !removed.has(i.name)), have = new Map([...$("#items").children].map(r => [r.dataset.id, r]));
+  $("#items").replaceChildren(...items.slice(0, 40).map(i => { const id = `${i.name}|${i.price}|${i.unit}`; if (have.has(id)) return have.get(id); const r = el("tr", {}, el("td", {}, i.name), el("td", {}, rupees(i.price) + (i.unit ? "/" + i.unit : ""), el("button", { type: "button", "aria-label": say("remove", { x: i.name }), onclick: () => { removed.add(i.name); show(); } }, "×"))); r.dataset.id = id; return r; }), ...(items.length > 40 ? [el("tr", {}, el("td", {}, say("more", { n: items.length - 40 })))] : []));
+  $("#open").disabled = !name; $("#open").textContent = name ? say("open", { n: name }) : say("openempty");
+  $("#ready").textContent = P && (P.items.length || Object.keys(P.facts).length) ? say("ready", { a: P.ready.answers, b: P.ready.of }) : "";
+  question();
+}
+function question() {
+  const spoke = $("#text").value.trim().length > 25 || webText, g = spoke ? P?.gaps.find(g => !skipped.has(g.topic)) : null, box = $("#next");
+  if (!g) { box.replaceChildren(); return; }
+  if (box.dataset.topic === g.topic + Lang.now && box.firstChild) return;
+  box.dataset.topic = g.topic + Lang.now;
+  const field = el("input", { autocomplete: "off", maxlength: "600", id: "answer" }), mic = el("button", { type: "button", class: "mic", "aria-label": g[Lang.now], onclick: () => listen(mic, field, false, add) }); mic.innerHTML = MIC;
+  const add = () => { if (!field.value.trim()) return field.focus(); answers[g.topic] = field.value.trim(); box.replaceChildren(); read(); };
+  box.replaceChildren(el("form", { class: "q pop", onsubmit: e => { e.preventDefault(); add(); } }, el("label", { for: "answer" }, g[Lang.now]), el("div", { class: "row" }, mic, field, el("button", {}, say("add")), el("button", { type: "button", class: "plain", onclick: () => { skipped.add(g.topic); box.replaceChildren(); question(); } }, say("skip")))));
+}
+async function read(url = "") {
+  const mine = ++turn; $("#bad").hidden = true;
+  try {
+    const got = await call("/platform/launch/read", { key, body: { text: [webText, $("#text").value].filter(Boolean).join("\n"), answers, url } });
+    if (url) { webText = got.text.slice(0, got.text.length - $("#text").value.length); }
+    if (mine !== turn) return;
+    P = got; show();
+  } catch (e) { if (e.status === 401 || e.status === 503) return gate(e.message); $("#bad").textContent = e.message; $("#bad").hidden = false; }
+}
+const soon = () => { clearTimeout(timer); timer = setTimeout(read, 450); };
+function listen(button, field, long, then) {
+  if (Ear.live) { Ear.stop(); return; }
+  if (!Ear.works) { $("#bad").textContent = say("micno"); $("#bad").hidden = false; field.focus(); return; }
+  const before = field.value.trim(); button.classList.add("on"); $("#hint").textContent = say("listening");
+  Ear.start({ lang: Lang.now, long, onText: (done, live) => { field.value = [before, done, live].filter(Boolean).join(long ? ". " : " "); if (long) soon(); },
+    onEnd: bad => { button.classList.remove("on"); $("#hint").textContent = say("hint"); if (bad) { $("#bad").textContent = say("micno"); $("#bad").hidden = false; } else then?.(); } });
+}
+function words() { $("#title").textContent = say("title"); $("#text").placeholder = say("ph"); $("#text").setAttribute("aria-label", say("title")); $("#hint").textContent = say("hint"); $("#url").placeholder = say("url"); $("#url").setAttribute("aria-label", say("url")); $("#fetch").textContent = say("read"); $("#lang").textContent = say("other"); $("#fresh").textContent = say("fresh"); $("#boardTitle").textContent = say("rates"); $("#mic").setAttribute("aria-label", say("title")); $("#mic").innerHTML = MIC; $("#sign").textContent = ""; show(); }
+function gate(why = "") { sessionStorage.removeItem("platformKey"); $("#app").hidden = true; $("#gate").hidden = false; $("#gateBad").textContent = why; $("#gateBad").hidden = !why; $("#key").focus(); }
+$("#gate").onsubmit = async e => { e.preventDefault(); key = $("#key").value.trim(); try { await call("/platform/launch/read", { key, body: { text: "" } }); sessionStorage.setItem("platformKey", key); $("#key").value = ""; $("#gate").hidden = true; start(); } catch (x) { gate(x.message); } };
+$("#text").oninput = soon;
+$("#mic").onclick = () => listen($("#mic"), $("#text"), true, read);
+$("#web").onsubmit = async e => { e.preventDefault(); const u = $("#url").value.trim(); if (!u) return $("#url").focus(); $("#fetch").disabled = true; await read(u); $("#fetch").disabled = false; };
+$("#lang").onclick = () => { Lang.set(Lang.now === "hi" ? "en" : "hi"); words(); };
+$("#fresh").onclick = () => { $("#text").value = $("#url").value = webText = ""; P = null; answers = {}; skipped = new Set(); removed = new Set(); $("#door").replaceChildren(); show(); $("#text").focus(); };
+$("#open").onclick = async () => {
+  Ear.stop(); clearTimeout(timer); $("#open").disabled = true; $("#open").textContent = say("opening");
+  try {
+    await read(); const { name, trade, city, phone, facts } = P;
+    const made = await call("/platform/launch/open", { key, body: { name, trade, city, phone, facts, items: P.items.filter(i => !removed.has(i.name)) } });
+    location.href = made.office;
+  } catch (e) { $("#bad").textContent = e.message; $("#bad").hidden = false; show(); }
+};
+function start() { $("#app").hidden = false; words(); $("#text").focus(); }
+if (location.hash.startsWith("#k=")) { key = decodeURIComponent(location.hash.slice(3)); sessionStorage.setItem("platformKey", key); history.replaceState(null, "", "/launch"); }  // from the one-click demo
+if (key) start(); else gate();
+</script>
+</body>
+</html>
