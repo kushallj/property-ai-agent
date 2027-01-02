@@ -142,13 +142,43 @@ CREATE TABLE IF NOT EXISTS bank_credits (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, mark TEXT, day TEXT, text TEXT, amount INTEGER,
     state TEXT DEFAULT 'new', UNIQUE (tenant_id, mark)
 );
+-- Shops opened from /launch. The profile holds what the owner said; the rest is what really happened in their office.
+CREATE TABLE IF NOT EXISTS shops (tenant_id TEXT PRIMARY KEY, code TEXT UNIQUE, profile TEXT, channels TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS shop_threads (
+    tenant_id TEXT, thread_id TEXT, name TEXT, phone TEXT, memory TEXT, value REAL, quiet_until TEXT, state TEXT, at TEXT,
+    PRIMARY KEY (tenant_id, thread_id)
+);
+CREATE TABLE IF NOT EXISTS shop_chat (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, thread_id TEXT, who TEXT, text TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS idx_shop_chat ON shop_chat (tenant_id, thread_id, id);
+CREATE TABLE IF NOT EXISTS shop_asks (
+    tenant_id TEXT, no INTEGER, thread_id TEXT, name TEXT, phone TEXT, kind TEXT, topic TEXT, text TEXT, what TEXT, value REAL,
+    lang TEXT, state TEXT, answer TEXT, at TEXT, decided_at TEXT, PRIMARY KEY (tenant_id, no)
+);
+CREATE TABLE IF NOT EXISTS shop_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, desk TEXT, kind TEXT, text TEXT, thread_id TEXT, value REAL, at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shop_events ON shop_events (tenant_id, id);
+CREATE TABLE IF NOT EXISTS onboarding (
+    tenant_id TEXT PRIMARY KEY, profile TEXT, steps TEXT, started_at TEXT, live_at TEXT, language TEXT,
+    kapso_customer_id TEXT, setup_link_id TEXT, setup_link_url TEXT, telegram_code TEXT, telegram_user INTEGER,
+    telegram_code_by INTEGER,  -- who scanned the current Telegram code; nobody else can use it
+    telegram_code_until TEXT
+);
+CREATE TABLE IF NOT EXISTS missed_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, phone TEXT, day TEXT, outcome TEXT, at TEXT,
+    UNIQUE (tenant_id, phone, day)
+);
+CREATE TABLE IF NOT EXISTS webhook_events (id TEXT PRIMARY KEY, at TEXT);
 """
 
 # Columns added after the first release. Older databases get them on first connect;
 # rows that existed before multi-tenancy belong to the "default" broker.
 MIGRATIONS = {
     "prospect_lists": {"next_search": "INTEGER", "failures": "INTEGER DEFAULT 0"},
-    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'"},
+    "onboarding": {"telegram_code_by": "INTEGER", "telegram_code_until": "TEXT"},
+    "answers": {"kind": "TEXT"},  # 'profile': hours, address, payment, links from setup; not cleared by catalogue changes
+    "tenants": {"business_type": "TEXT DEFAULT 'real_estate'", "whatsapp_provider": "TEXT", "telegram_bot_token": "TEXT",
+                "telegram_bot_username": "TEXT"},
     "leads": {"last_nurture_at": "TEXT", "shortlist_sent": "TEXT DEFAULT ''", "tenant_id": "TEXT DEFAULT 'default'",
               "outcome": "TEXT", "outcome_at": "TEXT"},
     "appointments": {"reminded_at": "TEXT", "tenant_id": "TEXT DEFAULT 'default'"},

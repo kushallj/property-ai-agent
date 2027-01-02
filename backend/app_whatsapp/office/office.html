@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1b3a8c">
+<title>Office</title>
+<link rel="stylesheet" href="/office-files/office.css">
+</head>
+<body>
+<div class="shutter" id="shutter" hidden>
+  <div class="paint"><h2 id="shutterName"></h2><p id="shutterLine"></p></div>
+  <button class="pull" id="pull"></button>
+</div>
+
+<main id="gate" hidden style="max-width:520px;margin:12vh auto;padding:0 20px;display:grid;gap:14px">
+  <h2 id="gateTitle"></h2><p id="gateText"></p>
+</main>
+
+<div class="office" id="office" hidden>
+  <header class="top">
+    <h1 id="name"></h1><span class="grow"></span>
+    <button id="hear"></button><button id="rush"></button><button id="sound" aria-pressed="true"></button><button id="lang"></button>
+  </header>
+  <div class="main">
+    <div class="stage">
+      <div class="floor">
+        <canvas id="floor" role="img"></canvas>
+        <div class="banner note" id="banner" hidden></div>
+        <div class="score" id="score" hidden></div>
+        <div class="reply" aria-live="polite"><p id="reply" hidden></p></div>
+      </div>
+      <div class="tabs" role="tablist" id="tabs"></div>
+    </div>
+    <aside class="ledger" id="ledger" role="tabpanel" tabindex="-1"></aside>
+  </div>
+  <form class="talk" id="talk">
+    <button type="button" class="mic" id="mic"></button>
+    <input id="say" autocomplete="off" maxlength="2000"><button id="send"></button>
+  </form>
+</div>
+<script src="/office-files/kit.js"></script>
+<script src="/office-files/floor.js"></script>
+<script src="/office-files/office.js"></script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your office</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Mukta:wght@400;500;700&display=swap">
+<style>
+:root{--night:#0E2E29;--night-line:#2C5A52;--chalk:#E9E2D2;--soft:#9DBDB5;--dim:#7FA39B;--marigold:#F2A93B;--rust:#B4472A;
+  --f-display:"Fraunces","Noto Serif Devanagari",Georgia,serif;--f-body:"Mukta","Noto Sans Devanagari",system-ui,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--night);color:var(--chalk);font:16px/1.55 var(--f-body);min-height:100vh}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(var(--night-line) 1px,transparent 1px),
+  linear-gradient(90deg,var(--night-line) 1px,transparent 1px);background-size:40px 40px;opacity:.15}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--marigold);outline-offset:2px}
+.wrap{max-width:1200px;margin:0 auto;padding:24px 24px 48px;display:grid;gap:22px;position:relative;z-index:1}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+h1{font-family:var(--f-display);font-weight:700;font-size:36px;line-height:1.05;margin:0}
+.date{color:var(--dim);margin-top:4px}
+.lang{display:flex;border:1px solid var(--night-line);border-radius:99px;overflow:hidden}
+.lang button{border:0;background:transparent;padding:5px 12px;cursor:pointer;color:var(--soft)}
+.lang button[aria-pressed="true"]{background:var(--chalk);color:var(--night)}
+.figures{display:flex;gap:36px;flex-wrap:wrap}
+.figure b{display:block;font-family:var(--f-display);font-size:44px;line-height:1;color:var(--marigold);font-variant-numeric:tabular-nums}
+.figure span{color:var(--soft);font-size:14px}
+.figure.alert b{color:#F0855F}
+.main{display:grid;grid-template-columns:1fr 300px;gap:24px;align-items:start}
+@media (max-width:900px){.main{grid-template-columns:1fr}}
+.floor{width:100%;height:auto}
+aside h2{font-family:var(--f-display);font-weight:500;font-size:19px;margin:0 0 8px}
+.feed{display:grid;gap:7px;font-size:14px}
+.feed div{display:grid;grid-template-columns:3.4em 1fr;gap:8px;color:#BFD6CF}
+.feed div.none{display:block}
+.feed time{color:var(--dim);font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--dim)}
+.keybox{display:flex;gap:8px;max-width:520px;background:#123A34;border:1px solid var(--night-line);border-radius:10px;padding:10px 12px}
+.keybox input{flex:1;background:transparent;border:0;min-width:0}
+.keybox button{border:0;border-radius:8px;padding:6px 14px;background:var(--marigold);color:var(--night);font-weight:700;cursor:pointer}
+.msg{color:#F0855F}
+.channels{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px}
+.channels span{border:1px solid var(--night-line);border-radius:99px;padding:2px 10px;color:var(--soft)}
+.channels span.on{border-color:var(--marigold);color:var(--chalk)}
+.floor .walls{fill:none;stroke:#4C7A71;stroke-width:2}
+.floor .door{stroke:var(--night);stroke-width:6}.floor .swing{fill:none;stroke:#4C7A71;stroke-dasharray:3 4}
+.floor .plan-label{fill:var(--dim);font:13px var(--f-body);letter-spacing:.04em}
+.desk .top{fill:#123A34;stroke:#3E6B62;stroke-width:1.5;transition:fill .8s,stroke .8s}
+.desk .screen{fill:#0B2622;stroke:#3E6B62}
+.desk .glow{fill:var(--marigold);opacity:0;transition:opacity 1s}
+.desk .lamp{fill:#2E524B}
+.desk .person{opacity:0;transition:opacity .9s}
+.desk .person .head,.desk .person .shoulders{fill:#C9B99A}
+.desk .name{fill:var(--dim);font:600 16px var(--f-body)}
+.desk .role{fill:#5E8880;font:13px var(--f-body)}
+.desk .line{fill:#9DBDB5;font:12px var(--f-body)}
+.desk.working .top{fill:#1C4A42;stroke:var(--marigold)}.desk.working .glow{opacity:.28}.desk.working .lamp{fill:var(--marigold)}
+.desk.working .screen{fill:#2B6E62;animation:type 2.4s steps(2) infinite}.desk.working .person{opacity:1}.desk.working .name{fill:#FFF4DE}
+@keyframes type{50%{fill:#3A8576}}
+.desk.waiting .top{stroke:var(--marigold)}.desk.waiting .person{opacity:1}.desk.waiting .lamp{fill:var(--marigold)}.desk.waiting .name{fill:#FFF4DE}
+.desk.idle .person{opacity:.55}
+.desk.off{opacity:.5}
+.desk .badge circle{fill:var(--rust)}.desk .badge-n{fill:#fff;font:700 13px var(--f-body)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1 id="biz">Your office</h1><div class="date" id="date"></div></div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="hi" aria-pressed="false">हिं</button>
+    </div>
+  </header>
+  <form class="keybox" id="keybox" hidden>
+    <input id="key" type="password" autocomplete="off" placeholder="Your key (starts with bm_)">
+    <button type="submit" id="open">Open</button>
+  </form>
+  <div id="error" class="msg" hidden role="alert"></div>
+  <div class="figures" id="figures" hidden>
+    <div class="figure"><b id="saved">0</b><span id="savedLabel">hours of work done for you today (estimate)</span></div>
+    <div class="figure" id="needsBox"><b id="needs">0</b><span id="needsLabel">things need you</span></div>
+    <div class="channels" id="channels"></div>
+  </div>
+  <div class="main" id="main" hidden>
+    <div id="floor"></div>
+    <aside><h2 id="feedTitle">Just now</h2><div class="feed" id="feed"></div><p class="note" id="estimate"></p></aside>
+  </div>
+</div>
+<script src="/floor.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const L = {
+    en: { title: 'Your office', saved: 'hours of work done for you today (estimate)', needs: 'things need you', feed: 'Just now', key: 'Your key (starts with bm_)', open: 'Open',
+      est: (m) => `Estimate: ${m.reply} min per reply, ${m.missed} per missed caller, ${m.lead} per lead and ${m.visit} per visit a person would otherwise spend.`,
+      none: 'Nothing yet today. Work appears here as it happens.', unread: (x) => `Couldn't read: ${x}`, wa: 'WhatsApp', tg: 'Telegram' },
+    hi: { title: 'आपका ऑफ़िस', saved: 'घंटे का काम आज आपके लिए हुआ (अनुमान)', needs: 'काम आपका इंतज़ार कर रहे हैं', feed: 'अभी-अभी', key: 'आपकी की (bm_ से शुरू)', open: 'खोलें',
+      est: (m) => `अनुमान: हर जवाब ${m.reply} मिनट, हर मिस्ड कॉल ${m.missed}, हर लीड ${m.lead} और हर विज़िट ${m.visit} मिनट, जितना किसी व्यक्ति को लगता।`,
+      none: 'आज अभी कुछ नहीं। काम होते ही यहाँ दिखेगा।', unread: (x) => `पढ़ नहीं पाए: ${x}`, wa: 'WhatsApp', tg: 'Telegram' },
+  };
+  let lang = localStorage.getItem('officeLang') || 'en', key = sessionStorage.getItem('officeKey') || '', data = null;
+  const passed = new URLSearchParams(location.hash.slice(1)).get('key'); // from the setup page; kept only in this tab
+  if (passed) { key = passed; sessionStorage.setItem('officeKey', key); history.replaceState(null, '', location.pathname); }
+
+  function render() {
+    const l = L[lang];
+    document.documentElement.lang = lang;
+    document.querySelectorAll('.lang button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+    $('savedLabel').textContent = l.saved; $('needsLabel').textContent = l.needs; $('feedTitle').textContent = l.feed;
+    $('key').placeholder = l.key; $('open').textContent = l.open;
+    if (!data) { $('biz').textContent = l.title; return; }
+    $('biz').textContent = data.business;
+    $('date').textContent = data.date + (data.unread.length ? ' · ' + l.unread(data.unread.join(', ')) : '');
+    $('saved').textContent = (data.minutes_saved / 60).toFixed(1);
+    $('needs').textContent = data.needs_you;
+    $('needsBox').classList.toggle('alert', data.needs_you > 0);
+    const ch = $('channels'); ch.textContent = '';
+    for (const [on, label] of [[data.channels.whatsapp, l.wa], [data.channels.telegram, l.tg + (data.channels.telegram_bot ? ' @' + data.channels.telegram_bot : '')]]) {
+      const s = document.createElement('span'); s.className = on ? 'on' : ''; s.textContent = (on ? '● ' : '○ ') + label; ch.appendChild(s);
+    }
+    Floor.draw($('floor'), data.desks, lang);
+    const f = $('feed'); f.textContent = '';
+    if (!data.feed.length) { const p = document.createElement('div'); p.className = 'none'; p.textContent = l.none; f.appendChild(p); }
+    for (const e of data.feed) {
+      const row = document.createElement('div'), time = document.createElement('time'), span = document.createElement('span');
+      time.textContent = (e.at || '').slice(11, 16); span.textContent = lang === 'hi' ? e.hi : e.en;
+      row.append(time, span); f.appendChild(row);
+    }
+    $('estimate').textContent = l.est(data.minutes_per);
+    $('figures').hidden = false; $('main').hidden = false;
+  }
+
+  async function load() {
+    if (!key) { $('keybox').hidden = false; render(); return; }
+    const r = await fetch('/office/data', { headers: { 'X-API-Key': key } });
+    if (r.status === 401 || r.status === 403) {
+      $('keybox').hidden = false; $('error').hidden = false; $('error').textContent = (await r.json()).detail; return;
+    }
+    if (!r.ok) return;
+    $('keybox').hidden = true; $('error').hidden = true;
+    data = await r.json();
+    render();
+  }
+
+  document.querySelectorAll('.lang button').forEach((b) => b.addEventListener('click', () => { lang = b.dataset.lang; localStorage.setItem('officeLang', lang); render(); }));
+  $('keybox').addEventListener('submit', (e) => { e.preventDefault(); key = $('key').value.trim(); sessionStorage.setItem('officeKey', key); load(); });
+  load();
+  setInterval(() => { if (key && !document.hidden) load(); }, 20000);
+})();
+</script>
+</body>
+</html>

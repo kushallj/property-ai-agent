@@ -11,9 +11,12 @@ Who is who:
 
 Broker endpoints (broker key or platform key): /chat, /leads, /appointments, /approvals, /campaigns,
 /opt-outs, /listings, /routines, /me, /today, /messages, /payments.  Platform endpoints: /platform/tenants...
-Pages: /admin (broker campaign dashboard), /platform (add and manage brokers).
+Pages: /admin (broker campaign dashboard), /platform (add and manage brokers), /start (set up a new business in minutes),
+/launch and /office (open and run a shop of any trade, office_api.py), /team (the agents of the other business types at
+their desks). Quick-start, Kapso, Telegram and missed-call routes are in start.py.
 """
 import asyncio
+import contextlib
 import csv
 import hashlib
 import io
@@ -38,14 +41,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from src import backup, business, campaigns, inbox, lead_fit, services, tenancy, trace, triage
+from src import backup, business, campaigns, channels, counter, inbox, lead_fit, office, services, telegram_bots, tenancy, trace, triage
 from app_whatsapp.owner import owner_routes, save_sheet, remove_sheet
 from app_whatsapp.desk import desk_routes
+from app_whatsapp.office_api import launch_routes, office_routes, public_routes
+from app_whatsapp.start import start_routes, telegram_answer
 from app_whatsapp import instagram
 from src.graph import create_graph
 from src.runner import config_for, describe_pending, resume, run_turn
 from src.tenancy import Tenant
-from src.util import db, memory
+from src.util import db, memory, notify
 from src.util.notify import list_templates, notify_broker, send_whatsapp, send_whatsapp_image
 
 load_dotenv()
@@ -100,6 +105,8 @@ async def lifespan(_app):
     stops = []
     if os.getenv("INSTAGRAM_ACCOUNTS"):
         stops.append(instagram.start(handle_customer))
+    if telegram_bots.enabled():
+        stops.append(channels.start(lambda t, update: telegram_bots.on_customer_update(t, update, telegram_answer(t, handle_customer))))
     if os.getenv("ROUTINES_ENABLED", "1") != "0":
         from src.routines import start_background
         stops.append(start_background())
@@ -167,13 +174,24 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     """Run one turn for one broker; message the customer and, if needed, ask the broker for approval.
 
     Fraud, complaints, money disputes and requests for a person skip the assistant: someone from the business answers.
+    A test chat from the dashboard or the setup page runs the same way, but never alerts the owner's phone.
     """
+    if inbox.is_test(thread_id):
+        with notify.owner_alerts_off():
+            return _handle_customer(t, thread_id, text, lead, reply_to, message_id)
+    return _handle_customer(t, thread_id, text, lead, reply_to, message_id)
+
+
+def _handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str], message_id: str = "") -> dict:
+    if t.business_type == "shop" and counter.shop(t.id):
+        return _shop_turn(t, thread_id, text, lead, reply_to)
     if urgent := triage.route(text):
         return _hand_to_person(t, thread_id, text, lead, reply_to, urgent)
     answer = business.lookup(t.id, text)
     if answer:
         if reply_to:
             send_whatsapp(reply_to, answer, t)
+        trace.save(t.id, thread_id, "saved_answer", [{"step": "reply", "outcome": "saved_answer", "why": "An approved answer matched"}], 0, "none")
         return {"reply": answer, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": False, "cached": True}
     result = _customer_turn(t, thread_id, text, lead, reply_to, message_id)
@@ -185,6 +203,17 @@ def handle_customer(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: 
     except sqlite3.Error:
         logger.exception("Could not save a suggested FAQ")
     return result
+
+
+def _shop_turn(t: Tenant, thread_id: str, text: str, lead: dict, reply_to: Optional[str]) -> dict:
+    """Shops opened from /launch answer from what the owner said. Their office page replaces the inbox."""
+    r = counter.turn(t, thread_id, text, lead)
+    if r["reply"] and reply_to:
+        send_whatsapp(reply_to, r["reply"], t)
+    if r["ask"]:
+        channels.tell_owner(t, r, text)
+    return {"reply": r["reply"], "approval_code": None, "lead_score": {}, "approval_summary": None,
+            "criteria": {}, "lead": r["lead"], "matches": [], "needs_human": r["needs_human"], "kind": r["kind"]}
 
 
 def _queue(t: Tenant, thread_id: str, text: str, lead: dict, topic: str, why: str, urgent: bool = False) -> None:
@@ -214,6 +243,8 @@ def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
         reply = answer or "Please share the material, site city, quantity and date needed for a team quote."
         if reply_to:
             send_whatsapp(reply_to, reply, t)
+        trace.save(t.id, thread_id, "material_rates", [{"step": "reply", "outcome": "rate" if answer else "asked_for_details",
+                   "why": "A published rate matched" if answer else "No published rate for this"}], 0, "none")
         return {"reply": reply, "approval_code": None, "lead_score": {}, "approval_summary": None,
                 "criteria": {}, "lead": lead, "matches": [], "needs_human": not answer}
     usage = db.get_usage(t.id)
@@ -228,7 +259,8 @@ def _customer_turn(t, thread_id, text, lead, reply_to, message_id):
     if t.uses_services:
         db.add_usage(t.id, "ai_turns")
         started = time.monotonic()
-        r = services.turn("customer", t.id, lead.get("phone") or lead.get("name") or "website", text, message_id or secrets.token_hex(8),
+        # One customer id per conversation: two Telegram or website customers with the same first name must never share a chat
+        r = services.turn("customer", t.id, lead.get("phone") or thread_id.split(":", 1)[-1], text, message_id or secrets.token_hex(8),
                           trade=t.business_type)
         tr = r.get("trace") or {}
         trace.save(t.id, thread_id, tr.get("contract", "unknown"), [{"step": "reply", "outcome": tr.get("outcome", "unknown"), "why": tr.get("why", ""),
@@ -280,16 +312,18 @@ def handle_decision(t: Tenant, code: str, approve: bool, reason: str = "") -> di
     if not approval or approval["status"] != "pending":
         raise HTTPException(404, f"No pending approval {code}")
     thread_id = approval["thread_id"]
-    with _locks[thread_id]:
+    with _locks[thread_id], (notify.owner_alerts_off() if inbox.is_test(thread_id) else contextlib.nullcontext()):
         db.decide_approval(code, "approved" if approve else "declined")
         result = resume(graph(), thread_id, approve, reason, tenant=t.id)
         if result.pending:  # agent immediately proposed another booking
             request_approval(t, thread_id)
     local = thread_id.split(":", 1)[-1]
-    customer = local[3:] if local.startswith("wa-") else None
-    if result.reply and customer:
-        send_whatsapp(customer, result.reply, t)
-    return {"thread_id": thread_id, "reply": result.reply}
+    told = False
+    if result.reply and local.startswith("wa-"):
+        told = send_whatsapp(local[3:], result.reply, t)
+    elif result.reply and local.startswith("tg-"):
+        told = telegram_bots.send(t, local[3:], result.reply)
+    return {"thread_id": thread_id, "reply": result.reply, "customer_told": told}
 
 
 # ---------- WhatsApp webhook ----------
@@ -319,10 +353,14 @@ async def receive(request: Request, background: BackgroundTasks):
             for status in value.get("statuses", []):  # delivery receipts for messages we sent
                 campaigns.apply_status(status)
                 inbox.apply_status(status)
+            for echo in value.get("message_echoes", []):  # the owner typed this in their own WhatsApp Business app
+                t = tenancy.by_phone_number_id((value.get("metadata") or {}).get("phone_number_id"))
+                if t and not t.via_kapso and t.business_type == "shop" and echo.get("to"):
+                    counter.owner_is_talking(t.id, _thread(t, f"wa-{_digits(echo['to'])}"))
             if not value.get("messages"):
                 continue
             t = tenancy.by_phone_number_id((value.get("metadata") or {}).get("phone_number_id"))
-            if not t or t.status != "active":
+            if not t or t.status != "active" or t.via_kapso:  # Kapso signs its own messages, at /webhook/kapso
                 logger.warning("Message for an unknown or paused WhatsApp number %s ignored", (value.get("metadata") or {}).get("phone_number_id"))
                 continue
             names = {c.get("wa_id"): c.get("profile", {}).get("name") for c in value.get("contacts", [])}
@@ -353,6 +391,9 @@ def route_voice(tenant_id: str, sender: str, media_id: str, profile_name: Option
     t = tenancy.get(tenant_id)
     if not t:
         return
+    if t.via_kapso:  # the Kapso key must never be sent to Meta's media host
+        send_whatsapp(sender, "Sorry, I can read text messages only for now. Please type your question.", t)
+        return
     try:
         text = services.transcribe(*services.whatsapp_voice(media_id, t.wa_token())).strip()
     except services.ServiceError as exc:
@@ -372,6 +413,12 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
         return
     try:
         broker = _digits(t.broker_number())
+        if broker and _digits(sender) == broker and t.business_type == "shop":
+            try:
+                send_whatsapp(sender, office.owner_says(t, text)["text"], t)
+            except (ValueError, LookupError) as exc:
+                send_whatsapp(sender, str(exc), t)
+            return
         if broker and _digits(sender) == broker:
             m = re.match(r"\s*(yes|no|haan|nahi)\s+([0-9a-f]{4})\b\s*(.*)", text, re.I | re.S)
             if not m and services.enabled():
@@ -382,7 +429,10 @@ def route_inbound(tenant_id: str, sender: str, text: str, profile_name: Optional
                 return
             approve = m.group(1).lower() in ("yes", "haan")
             out = handle_decision(t, m.group(2), approve, m.group(3).strip())
-            send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. Customer told: {out['reply'][:300]}", t)
+            told = (out.get("reply") or "")[:300]
+            said = (f"Customer told: {told}" if out["customer_told"] else f"Please tell the customer yourself: {told}") if told else \
+                ("The customer was told." if out["customer_told"] else "Please tell the customer yourself.")
+            send_whatsapp(sender, f"{'Confirmed' if approve else 'Declined'}. {said}", t)
             return
         phone = _digits(sender)
         thread_id, lead = _thread(t, f"wa-{phone}"), {"phone": "+" + phone, "source": "WhatsApp"}
@@ -862,7 +912,11 @@ def platform_tenant(tenant_id: str):
 @platform.post("/tenants/{tenant_id}")
 def platform_update_tenant(tenant_id: str, body: TenantUpdate):
     try:
-        return tenancy.summary(tenancy.update(tenant_id, **body.model_dump(exclude_none=True)))
+        fields = body.model_dump(exclude_none=True)
+        if "whatsapp_phone_number_id" in fields:
+            # A number typed here is Meta's own; an empty number id disconnects WhatsApp so a Kapso link can be used again
+            fields["whatsapp_provider"] = "meta"
+        return tenancy.summary(tenancy.update(tenant_id, **fields))
     except KeyError:
         raise HTTPException(404, "No such broker")
     except ValueError as exc:
@@ -931,5 +985,9 @@ def platform_page():
 
 protected.include_router(owner_routes(current_tenant))
 protected.include_router(desk_routes(current_tenant))
+protected.include_router(office_routes(current_tenant))
+platform.include_router(launch_routes())
+app.include_router(public_routes(handle_customer))
 app.include_router(protected)
 app.include_router(platform)
+app.include_router(start_routes(current_tenant, require_platform, handle_customer, route_inbound))

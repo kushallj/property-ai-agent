@@ -79,5 +79,21 @@ services:
         sync: false              # optional; default Authorization (sent as Bearer <key>)
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      # This server's own https address, used in setup links and webhooks. Render's own address is used when this is empty.
+      - key: PUBLIC_URL
+        sync: false              # only for your own domain, e.g. https://office.example.com
+      # WhatsApp in one QR code through Kapso (a Meta partner): no Tech Provider review needed on our side.
+      - key: KAPSO_API_KEY
+        sync: false
+      - key: KAPSO_WEBHOOK_SECRET
+        generateValue: true
+      # One Telegram bot from @BotFather. It creates each business's own bot, and asks shop owners for their yes.
+      - key: TELEGRAM_MANAGER_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        generateValue: true
+      # Missed call to WhatsApp: an approved utility template with one body variable (the business name), as name:language.
+      - key: MISSED_CALL_TEMPLATE
+        sync: false              # e.g. missed_call_reply:en
       - key: CORS_ORIGINS
         value: https://property-demo-rho.vercel.app,https://garments-demo-one.vercel.app   # demo pages that may call this API (comma-separated)

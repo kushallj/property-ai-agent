@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1b3a8c">
+<title>Shop</title>
+<link rel="stylesheet" href="/office-files/office.css">
+<style>
+body{background:var(--wall)}
+.shop{max-width:560px;margin:0 auto;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.shop .signboard{border-radius:0;padding:14px 16px;font-size:26px}
+.shop .signboard small{display:block;font:600 14px/1.5 var(--sans);color:#fff;text-shadow:none}
+.log{overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px}
+.log p{max-width:84%;padding:10px 14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px}
+.log .customer{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:2px}
+.log .shop-says{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:2px}
+.log .owner{align-self:flex-start;background:#fff3cf;border:1.5px solid var(--yellow);border-bottom-left-radius:2px}
+.log .wait{opacity:.6}
+.say{background:var(--paper);border-top:1px solid var(--line);padding:10px 12px max(10px,env(safe-area-inset-bottom));display:grid;gap:10px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.chips button{white-space:nowrap;background:#fff;color:var(--blue);box-shadow:inset 0 0 0 1.5px var(--blue);font-weight:600;padding:6px 14px;min-height:40px;border-radius:99px}
+.say form{display:flex;gap:8px}.say input{font-size:17px;min-height:48px}
+</style>
+</head>
+<body>
+<div class="shop" id="shop" hidden>
+  <h1 class="signboard"><span id="name"></span><small id="who"></small></h1>
+  <div class="log" id="log" role="log" aria-live="polite"></div>
+  <div class="say"><div class="chips" id="chips"></div><form id="form"><button type="button" class="mic" id="mic" aria-label="बोलिए / Speak"></button><input id="text" maxlength="500" autocomplete="off" placeholder="यहां लिखिए / Type here" aria-label="यहां लिखिए / Type here"><button>भेजिए</button></form></div>
+</div>
+<p id="bad" class="note bad" role="alert" hidden style="max-width:520px;margin:16px auto"></p>
+<script src="/office-files/kit.js"></script>
+<script>
+"use strict";
+const base = location.pathname.replace(/\/$/, ""), slot = "visitor" + base;
+let me = localStorage.getItem(slot), after = 0, busy = false;
+if (!/^[A-Za-z0-9]{20,64}$/.test(me || "")) { me = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join(""); localStorage.setItem(slot, me); }
+const log = $("#log"), KIND = { customer: "customer", shop: "shop-says", owner: "owner" };
+function add(list) { for (const m of list) { if (m.id <= after) continue; after = m.id; log.append(el("p", { class: KIND[m.who] || "shop-says" }, m.text)); } log.scrollTop = log.scrollHeight; }
+function bad(text) { $("#bad").textContent = text; $("#bad").hidden = !text; }
+async function send(text) {
+  text = text.trim(); if (!text || busy) return; busy = true; bad("");
+  const wait = el("p", { class: "customer wait" }, text); log.append(wait); log.scrollTop = log.scrollHeight; $("#text").value = "";
+  try { const r = await call(base + "/say", { body: { visitor: me, text, after } }); wait.remove(); add(r.messages); }
+  catch (e) { wait.remove(); $("#text").value = text; bad(e.message); } finally { busy = false; }
+}
+async function look() { if (!busy && !document.hidden) try { const r = await call(`${base}/new?visitor=${me}&after=${after}`); if (!busy) { const had = after; add(r.messages); if (had && r.messages.some(m => m.who === "owner")) navigator.vibrate?.(120); } } catch { /* try again on the next round */ } setTimeout(look, 2500); }
+const CHIP = { hours: "कब तक खुला है?", location: "पता क्या है?", delivery: "Delivery hoti hai?", payment: "UPI chalega?", returns: "Return ho jayega?", minimum: "Minimum order?", booking: "Booking kaise hogi?", gst: "GST bill milega?", warranty: "Warranty hai?" };
+(async () => {
+  try {
+    const s = await call(base + "/info"); document.title = s.name; $("#name").textContent = s.name; $("#who").textContent = `${s.assistant}, AI assistant${s.city ? " · " + s.city : ""}`.replace(" · ", ", ");
+    const [a, b] = s.items, chips = [...(a ? [`${a} kitne ka hai?`] : []), ...(b && !s.booking ? [`5 ${b} chahiye`] : b ? [`Kal 5 baje ${b} book karna hai`] : []), ...s.topics.map(t => CHIP[t]).filter(Boolean), "Thoda kam karo na"];
+    $("#chips").replaceChildren(...chips.map(c => el("button", { type: "button", onclick: () => send(c) }, c)));
+    $("#mic").innerHTML = MIC; if (!Ear.works) $("#mic").hidden = true; $("#shop").hidden = false; await look();
+    if (!after) await send("नमस्ते");
+  } catch (e) { bad(e.message); }
+})();
+$("#form").onsubmit = e => { e.preventDefault(); send($("#text").value); };
+$("#mic").onclick = () => { const b = $("#mic"); if (Ear.live) { Ear.stop(); return; } b.classList.add("on"); Ear.start({ lang: "hi", onText: (d, l) => { $("#text").value = [d, l].filter(Boolean).join(" "); }, onEnd: (x, d) => { b.classList.remove("on"); if (!x && d) send($("#text").value); } }); };
+</script>
+</body>
+</html>
